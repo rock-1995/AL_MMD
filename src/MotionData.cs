@@ -108,12 +108,76 @@ public sealed class BoneTrack
     public string Name { get; }
     public int Count => keys.Length;
     public uint LastFrame => frames[^1];
+    internal bool HasPositionOffsets => Array.Exists(keys, k => k.Pose.Position != Vector3.Zero);
     internal BoneTrack(string name, IEnumerable<BoneKey> source)
     {
         Name = name;
         keys = source.GroupBy(k => k.Frame).Select(g => g.Last()).OrderBy(k => k.Frame).ToArray();
         frames = keys.Select(k => k.Frame).ToArray();
     }
+
+    // A baked shortest swing has its quaternion vector perpendicular to the
+    // original ankle-to-toe direction. Two independent swings determine that
+    // direction up to sign. Mirroring an asymmetric rig can put left and
+    // reflected-right swings on two slightly different planes in an edited VMD.
+    internal Vector3? FindSwingReferenceDirection()
+    {
+        static Vector3 Axis(Quaternion q) => new(q.X, q.Y, q.Z);
+        Vector3 longest = Vector3.Zero;
+        foreach (ref readonly var key in keys.AsSpan())
+        {
+            Vector3 axis = Axis(key.Pose.Rotation);
+            if (axis.LengthSquared() > longest.LengthSquared()) longest = axis;
+        }
+        Vector3 normal = Vector3.Zero;
+        foreach (ref readonly var key in keys.AsSpan())
+        {
+            Vector3 cross = Vector3.Cross(longest, Axis(key.Pose.Rotation));
+            if (cross.LengthSquared() > normal.LengthSquared()) normal = cross;
+        }
+        const float roundoff = 4f * 1.1920929e-7f; // Four float32 ulps at unit scale.
+        float minArea = longest.LengthSquared() * roundoff;
+        if (normal.LengthSquared() <= minArea * minArea) return null;
+        float secondSpan = normal.Length() / longest.Length();
+        normal = Vector3.Normalize(normal);
+        bool exact = true;
+        foreach (ref readonly var key in keys.AsSpan())
+            if (MathF.Abs(Vector3.Dot(Axis(key.Pose.Rotation), normal)) > roundoff) { exact = false; break; }
+        if (!exact)
+        {
+            // Refit the plane from every rotation. Express its normal as
+            // normal - slopeX * x - slopeY * y and minimize residuals. The
+            // original pair gives a well-spread in-plane coordinate system.
+            Vector3 x = Vector3.Normalize(longest), y = Vector3.Cross(normal, x);
+            double xx = 0, xy = 0, yy = 0, xz = 0, yz = 0;
+            foreach (ref readonly var key in keys.AsSpan())
+            {
+                Vector3 axis = Axis(key.Pose.Rotation);
+                double u = Vector3.Dot(axis, x), v = Vector3.Dot(axis, y), w = Vector3.Dot(axis, normal);
+                xx += u * u; xy += u * v; yy += v * v; xz += u * w; yz += v * w;
+            }
+            double det = xx * yy - xy * xy;
+            if (det <= 0) return null;
+            float slopeX = (float)((xz * yy - yz * xy) / det);
+            float slopeY = (float)((yz * xx - xz * xy) / det);
+            normal = Vector3.Normalize(normal - slopeX * x - slopeY * y);
+
+            // Dropping the component h of a unit quaternion perpendicular
+            // to the swing plane changes its rotation by 2*asin(abs(h)).
+            // Bound that change to half a degree at every key. Scaling by
+            // the observable swing also keeps weak/near-collinear control
+            // tracks from passing just because all their rotations are small.
+            float halfDegreeError = MathF.Sin(0.25f * MathF.PI / 180f);
+            foreach (ref readonly var key in keys.AsSpan())
+            {
+                Vector3 axis = Axis(key.Pose.Rotation);
+                float span = MathF.Min(secondSpan, axis.Length());
+                if (MathF.Abs(Vector3.Dot(axis, normal)) > roundoff + halfDegreeError * span) return null;
+            }
+        }
+        return normal.Y > 0f ? -normal : normal;
+    }
+
     public BonePose Sample(float frame)
     {
         int i = FrameSearch.Lower(frames, frame);
@@ -190,6 +254,12 @@ public sealed class CameraTrack
         keys = source.GroupBy(k => k.Frame).Select(g => g.Last()).OrderBy(k => k.Frame).ToArray();
         frames = keys.Select(k => k.Frame).ToArray();
     }
+    internal IEnumerable<uint> CutFrames()
+    {
+        for (int i = 1; i < frames.Length; i++)
+            if (frames[i] - frames[i - 1] <= 1) yield return frames[i];
+    }
+
     public CameraPose Sample(float frame)
     {
         if (keys.Length == 0) return new(Vector3.Zero, Vector3.Zero, -45, 30, true);
@@ -219,6 +289,7 @@ public sealed class VmdMotion
     public IReadOnlyDictionary<string, SwitchTrack> Ik { get; }
     public SwitchTrack Visibility { get; }
     public CameraTrack Camera { get; }
+    internal (Vector3? Left, Vector3? Right) SourceToeDirections { get; }
     public uint LastFrame { get; }
     public double DurationSeconds => LastFrame / 30.0;
     private VmdMotion(string modelName, Dictionary<string, BoneTrack> bones, Dictionary<string, MorphTrack> morphs,
@@ -227,12 +298,30 @@ public sealed class VmdMotion
         ModelName = modelName; Bones = new ReadOnlyDictionary<string, BoneTrack>(bones);
         Morphs = new ReadOnlyDictionary<string, MorphTrack>(morphs); Ik = new ReadOnlyDictionary<string, SwitchTrack>(ik);
         Visibility = visibility; Camera = camera;
+        // LoadedSong reads the VMD on a worker. All dancers sharing this motion
+        // reuse these reference directions during their own pose preparation.
+        SourceToeDirections = (FindSourceToeDirection("左"), FindSourceToeDirection("右"));
         uint last = camera.LastFrame;
         foreach (var t in bones.Values) last = Math.Max(last, t.LastFrame);
         foreach (var t in morphs.Values) last = Math.Max(last, t.LastFrame);
         foreach (var t in ik.Values) last = Math.Max(last, t.LastFrame);
         LastFrame = Math.Max(last, visibility.LastFrame);
     }
+
+    private Vector3? FindSourceToeDirection(string side)
+    {
+        bool Animated(string bone) => Bones.TryGetValue(side + bone, out var track) && track.Count > 1;
+        BoneTrack Control(string bone) => Bones.GetValueOrDefault(side + bone + "ＩＫ") ??
+            Bones.GetValueOrDefault(side + bone + "IK");
+
+        // A single neutral FK key is common on controller-driven legs. A
+        // translated toe target also needs the original lever length, which
+        // cannot be inferred from rotation alone. Both use the usual IK solve.
+        if (!Animated("足") || !Animated("ひざ") || !Animated("足首") ||
+            Control("つま先")?.HasPositionOffsets == true) return null;
+        return Control("足")?.FindSwingReferenceDirection();
+    }
+
     public static VmdMotion Load(string path)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);

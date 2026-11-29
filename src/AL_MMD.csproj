@@ -2,7 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net6.0</TargetFramework>
     <AssemblyName>AL_MMD</AssemblyName>
-    <Version>0.4.3</Version>
+    <Version>0.4.10</Version>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>
@@ -25,3 +25,4 @@
     <Reference Include="$(CoreDir)\0Harmony.dll"><Private>false</Private></Reference>
   </ItemGroup>
 </Project>
+

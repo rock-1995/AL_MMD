@@ -6,7 +6,7 @@ namespace ALMMD;
 
 internal sealed partial class SongMenu : IDisposable
 {
-    private GUIStyle title, row, hint, option;
+    private GUIStyle title, row, hint, option, numberInput;
     private Font font;
     private SongCatalog.Song pending;
     private readonly Dictionary<string, string> wrapped = new();
@@ -38,6 +38,14 @@ internal sealed partial class SongMenu : IDisposable
         option.active.background = skin.button.active.background;
         option.padding.top = option.padding.bottom = 1;
         option.padding.left = option.padding.right = 6;
+        numberInput = new GUIStyle { font = font, fontSize = 17,
+            alignment = TextAnchor.MiddleCenter, richText = false };
+        numberInput.normal.textColor = numberInput.hover.textColor = numberInput.focused.textColor = Color.white;
+        numberInput.normal.background = skin.textField.normal.background;
+        numberInput.hover.background = skin.textField.hover.background;
+        numberInput.focused.background = skin.textField.focused.background;
+        numberInput.border.left = numberInput.border.right = numberInput.border.top = numberInput.border.bottom = 4;
+        numberInput.padding.left = numberInput.padding.right = 6;
     }
 
     // Explicit wrapping also handles names without spaces, including CJK and long filenames.
@@ -119,15 +127,17 @@ internal sealed partial class SongMenu : IDisposable
         DrawActorChoice();
     }
 
-    public void DrawProgress(string song, float progress)
+    public void DrawProgress(string song, float progress, bool missingCamera)
     {
         Styles();
         float width = Mathf.Min(620, Screen.width - 32), x = (Screen.width - width) / 2;
         string name = Wrap(song, width - 32);
         float nameHeight = Mathf.Max(30, row.CalcHeight(new GUIContent(name), width - 32));
-        GUI.Box(new Rect(x, 24, width, nameHeight + 52), "");
+        GUI.Box(new Rect(x, 24, width, nameHeight + (missingCamera ? 80 : 52)), "");
         GUI.Label(new Rect(x + 16, 30, width - 32, nameHeight), name, hint);
         GUI.Label(new Rect(x + 16, 34 + nameHeight, width - 32, 26), $"Preparing {progress:P0}    {DanceSettings.Label(DanceSettings.ToggleKey)}: cancel", hint);
+        if (missingCamera)
+            GUI.Label(new Rect(x + 16, 62 + nameHeight, width - 32, 26), "camera.vmd missing; using free camera.", hint);
     }
 
     public void DrawRestore(int remaining)
@@ -141,7 +151,7 @@ internal sealed partial class SongMenu : IDisposable
 
     public void Dispose()
     {
-        Reset(); title = row = hint = option = null;
+        Reset(); title = row = hint = option = numberInput = null;
         roster = null;
         if (font) UnityEngine.Object.Destroy(font);
         font = null;

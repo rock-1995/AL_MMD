@@ -19,12 +19,35 @@ internal sealed partial class DanceSession
     private int gazeFrame = -1;
     internal DanceRoster Roster => roster;
     internal bool OwnsHuman(Human value) => OwnsRig && value != null && performerByHuman.ContainsKey(value.Pointer);
-    private float PreparationProgress => performers.Sum(p => p.Rig?.PreprocessingProgress ?? 0) / Math.Max(1, roster.Count);
+    private PreparedDanceCamera preparedCamera;
+    private int CameraSubjectCount => Math.Min(roster.Count, song.Parts.Length);
+    private bool CanPrepareCamera => !useFreeCamera && song.Camera.Camera.Count > 0 && CameraSubjectCount > 1;
+    private float PreparationProgress =>
+        (performers.Sum(p => p.Rig?.PreprocessingProgress ?? 0) + (preparedCamera?.Progress ?? 0))
+        / (roster.Count + (CanPrepareCamera ? 1 : 0));
+
+    private bool AdvanceCameraPreparation()
+    {
+        if (!CanPrepareCamera) return true;
+        if (preparedCamera == null)
+        {
+            // The first group occupies the authored slots. Back-row groups repeat those motions.
+            int count = CameraSubjectCount;
+            var scales = performers.Take(count).Select(p => p.Rig.CameraScale).ToArray();
+            if (scales.All(scale => scale == scales[0])) return true;
+            var motions = song.Parts.Take(count).Select(part => part.Motion).ToArray();
+            preparedCamera = new PreparedDanceCamera(song.Camera.Camera, motions, scales,
+                new(stagePosition.x, stagePosition.y, stagePosition.z),
+                new(stageRotation.x, stageRotation.y, stageRotation.z, stageRotation.w));
+        }
+        return preparedCamera.Advance();
+    }
 
     private void BeginPerformers()
     {
         var sources = roster.UniqueSources().ToArray();
-        crowd.Capture(sources.Select(s => s.Human).ToArray());
+        // The native command scene still owns its conversation target.
+        crowd.Capture(sources.Select(s => s.Human).Append(human).ToArray());
         foreach (var source in sources)
         {
             var actor = source.Actor;
@@ -157,3 +180,4 @@ internal sealed partial class DanceSession
         performers.Clear(); performerByHuman.Clear(); gazeFrame = -1;
     }
 }
+

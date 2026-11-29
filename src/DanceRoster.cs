@@ -14,11 +14,21 @@ internal sealed class DanceRoster
         public int OriginalCoordinate;
     }
     public readonly List<Choice> Choices = new();
-    private readonly int[] selection = new int[6];
-    public int Count { get; set; } = 1;
-    public Choice At(int slot) => Choices[selection[slot]];
-    public int SelectedIndex(int slot) => selection[slot];
-    public void Select(int slot, int index) { if (slot != 0) selection[slot] = index; }
+    private readonly List<int> selection = new() { 0 };
+    private int count = 1;
+    public int Count
+    {
+        get => count;
+        set
+        {
+            int next = Math.Max(1, value);
+            while (selection.Count < next)
+                selection.Add(selection.Count % Math.Max(1, Choices.Count));
+            count = next;
+        }
+    }
+    public Choice At(int slot) => Choices[Count == 1 ? 0 : selection[slot]];
+    public void Select(int slot, int index) => selection[slot] = index;
     public IEnumerable<Choice> UniqueSources() => Enumerable.Range(0, Count).Select(At).Distinct();
     public bool Reloading => UniqueSources().Any(c => c.Human.IsReloading);
 
@@ -42,8 +52,7 @@ internal sealed class DanceRoster
             var player = game.Player;
             if (player != null) Add(player, player.Human, true);
         }
-        for (int i = 1; i < selection.Length; i++) selection[i] = i % Choices.Count;
     }
 
-    public void Clear() { Choices.Clear(); Array.Clear(selection, 0, selection.Length); Count = 1; }
+    public void Clear() { Choices.Clear(); selection.Clear(); selection.Add(0); count = 1; }
 }

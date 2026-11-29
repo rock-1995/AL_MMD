@@ -37,9 +37,9 @@ internal sealed class PlacementClothes : IDisposable
     public bool Reloading => roster != null ? roster.Reloading : human != null && human.IsReloading;
     private IEnumerable<Human> Targets => roster != null ? roster.UniqueSources().Select(c => c.Human) : new[] { human };
 
-    public void Create(Transform parent, Human selected, TMP_FontAsset font)
+    public void Create(Transform parent, DanceRoster.Choice selected, TMP_FontAsset font)
     {
-        human = selected; originalCoordinate = human.FileStatus.coordinateType;
+        human = selected.Human; originalCoordinate = human.FileStatus.coordinateType;
         roster = Plugin.Session.Roster;
         accessoryStates = human.FileStatus.showAccessory.ToArray();
         if (!cachedBundle)
@@ -66,7 +66,7 @@ internal sealed class PlacementClothes : IDisposable
         Map(source._txtCharaSelect).text = human.Name;
         System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(HActor).TypeHandle);
         actor = new HActor(IL2CPP.il2cpp_object_new(Il2CppClassPointerStore<HActor>.NativeClassPtr)) {
-            Human = human, Data = human.Data, Sex = human.Sex, Index = 0, Actor = Plugin.Session.Actor
+            Human = human, Data = human.Data, Sex = human.Sex, Index = 0, Actor = selected.Actor
         };
         clothes = new SelectClothesState { _canvasGroup = Map(source._selectClothesState._canvasGroup),
             _buttonAllChange = Clone(source._selectClothesState._buttonAllChange),

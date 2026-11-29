@@ -12,12 +12,13 @@ using UnityEngine.Rendering;
 
 namespace ALMMD;
 
-[BepInPlugin(Id, "AL MMD", "0.4.3")]
+[BepInPlugin(Id, "AL MMD", Version)]
 [BepInProcess("AmanatsuLocation.exe")]
 [BepInDependency("voxelize.amanatsu.heels", BepInDependency.DependencyFlags.SoftDependency)]
 public sealed class Plugin : BasePlugin
 {
     public const string Id = "local.al.mmd";
+    internal const string Version = "0.4.10";
     internal static ManualLogSource Logger;
     internal static DanceSession Session;
     internal static SongCatalog Songs;
@@ -37,6 +38,8 @@ public sealed class Plugin : BasePlugin
         harmony.Patch(AccessTools.Method(typeof(AL.CommandUI), "HideProc"), prefix: new HarmonyMethod(typeof(Hooks), nameof(Hooks.CommandHide)));
         harmony.Patch(AccessTools.Method(typeof(AL.CommandUI), "OnClickCommonCondition"), prefix: new HarmonyMethod(typeof(Hooks), nameof(Hooks.CommandHide)));
         harmony.Patch(AccessTools.Method(typeof(AL.ActionMapCameraManager), "LateUpdateProc"), prefix: new HarmonyMethod(typeof(Hooks), nameof(Hooks.MapCamera)));
+        harmony.Patch(AccessTools.Method(typeof(ILLGAMES.Unity.CameraControllerEX), "LateUpdate"),
+            prefix: new HarmonyMethod(typeof(Hooks), nameof(Hooks.NativeFreeCamera)));
         harmony.Patch(AccessTools.Method(typeof(Character.Human), "LateUpdate"), postfix: new HarmonyMethod(typeof(Hooks), nameof(Hooks.AfterHumanLate)));
         foreach (string property in new[] { "Visible", "VisibleImmediate", "VisibleConditions" })
             harmony.Patch(AccessTools.PropertySetter(typeof(Manager.Game.CharacterGrid), property),
@@ -64,7 +67,7 @@ public sealed class Plugin : BasePlugin
         beforeRender = (Action<ScriptableRenderContext, Il2CppSystem.Collections.Generic.List<Camera>>)((_, _) => Session?.BeforeRender());
         RenderPipelineManager.add_beginContextRendering(beforeRender);
         behaviour = AddComponent<MmdBehaviour>();
-        Log.LogInfo("AL MMD 0.4.3: optional free camera and player dancer; " + Songs.ChoiceSummary);
+        Log.LogInfo($"AL MMD {Version}: " + Songs.ChoiceSummary);
     }
 
     public override bool Unload()
@@ -95,6 +98,13 @@ internal static class Hooks
 {
     public static bool CommandHide() => Plugin.Session?.Busy != true;
     public static bool MapCamera() => Plugin.Session?.Dancing != true && Plugin.Session?.Selecting != true;
+    public static void NativeFreeCamera(ILLGAMES.Unity.CameraControllerEX __instance)
+    {
+        // The map's Update callback reinstates its conversation mouse gate on
+        // button-down. Remove that gate just before this controller reads input.
+        if (Plugin.Session?.UsesFreeController(__instance) == true)
+            __instance.NoCtrlCondition = null;
+    }
     public static void BeforeClothSimulation() => Plugin.Session?.BeforeClothSimulation();
     public static bool ScheduledHumanLate(Character.Human __1) => Plugin.Session?.ShouldRunScheduledHumanLate(__1) != false;
     public static void AfterHumanLate(Character.Human __instance) => Plugin.Session?.AfterHumanLate(__instance);
@@ -110,3 +120,4 @@ internal static class Hooks
     }
     public static void AudioPlay(AudioSource __instance) => Plugin.Session?.CaptureAudio(__instance);
 }
+

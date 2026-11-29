@@ -12,16 +12,20 @@ internal sealed class PlacementPreview : IDisposable
     private Vector3 position;
     private Quaternion rotation;
 
-    public void Begin(Heroine actor, Human human, Vector3 point, Quaternion facing)
+    public void Begin(Actor actor, Human human, Vector3 point, Quaternion facing)
     {
         actorRoot = actor.Transform; humanRoot = human.Transform;
         var animation = actor.Animation;
-        var animator = animation.Animator;
+        var animator = animation?.Animator;
         // Normal standing loop in the installed AL animation tables, independent
         // of the seated/lying/water activity that the conversation interrupted.
-        int stand = Animator.StringToHash($"Pose_D_{animation.Personality:00}_Loop");
-        if (!animator.HasState(0, stand)) stand = Animator.StringToHash("Pose_D_00_Loop");
-        if (!animator.HasState(0, stand)) throw new InvalidOperationException("Native standing animation is unavailable");
+        int stand = 0;
+        if (animator)
+        {
+            stand = Animator.StringToHash($"Pose_D_{animation.Personality:00}_Loop");
+            if (!animator.HasState(0, stand)) stand = Animator.StringToHash("Pose_D_00_Loop");
+            if (!animator.HasState(0, stand)) stand = 0;
+        }
 
         bool enabled = actor.Enabled;
         restore.Add(() => { if (actor.Transform) actor.Enabled = enabled; }); actor.Enabled = false;
@@ -50,7 +54,7 @@ internal sealed class PlacementPreview : IDisposable
                 type.EndsWith(".EyeLookController", StringComparison.Ordinal) ||
                 type.StartsWith("RootMotion.FinalIK.", StringComparison.Ordinal)) Disable(component);
         }
-        CaptureAnimator(animator, stand);
+        if (stand != 0) CaptureAnimator(animator, stand);
         SetPlacement(point, facing);
     }
 

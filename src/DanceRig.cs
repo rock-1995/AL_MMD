@@ -46,6 +46,7 @@ public sealed partial class DanceRig
         public int Hip, Knee, Ankle, Toe, Ik, ToeIk;
         public SwitchTrack Enabled, ToeEnabled;
         public bool HasIk, HasToeIk;
+        public Vector3? SourceToeDirection;
         public float UpperLength, LowerLength;
         public LegPose[] Prepared;
         public Quaternion ToeBasisInverse;
@@ -165,8 +166,8 @@ public sealed partial class DanceRig
         Add("頭", neck, "cf_j_head");
         AddArm("左", "L", upper3);
         AddArm("右", "R", upper3);
-        left = AddLeg("左", "L");
-        right = AddLeg("右", "R");
+        left = AddLeg("左", "L", motion.SourceToeDirections.Left);
+        right = AddLeg("右", "R", motion.SourceToeDirections.Right);
     }
 
     private void AddArm(string jp, string side, int parent)
@@ -194,7 +195,7 @@ public sealed partial class DanceRig
         }
     }
 
-    private Leg AddLeg(string jp, string side)
+    private Leg AddLeg(string jp, string side, System.Numerics.Vector3? sourceToe)
     {
         int hip = Add(jp + "足", hipsNode, "cf_j_thigh00_" + side);
         int knee = Add(jp + "ひざ", hip, "cf_j_leg01_" + side);
@@ -212,7 +213,8 @@ public sealed partial class DanceRig
         return new Leg {
             Hip = hip, Knee = knee, Ankle = ankle, Toe = toe, Ik = ik, ToeIk = toeIk,
             Enabled = enabled, ToeEnabled = toeEnabled, HasIk = nodes[ik].Track != null,
-            HasToeIk = nodes[toeIk].Track != null,
+            HasToeIk = nodes[toeIk].Track != null || sourceToe.HasValue,
+            SourceToeDirection = sourceToe.HasValue ? ConvertPosition(sourceToe.Value) : null,
             UpperLength = Vector3.Distance(nodes[hip].RestPosition, nodes[knee].RestPosition),
             LowerLength = Vector3.Distance(nodes[knee].RestPosition, ankleRest)
         };

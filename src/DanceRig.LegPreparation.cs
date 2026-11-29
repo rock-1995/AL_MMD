@@ -84,78 +84,101 @@ public sealed partial class DanceRig
         reach = Mathf.Clamp(reach, Mathf.Abs(a - b) + length * 1e-6f, length * (1f - 1e-6f));
         float along = (a * a - b * b + reach * reach) / (2f * reach);
         float bend = Mathf.Sqrt(Mathf.Max(0f, a * a - along * along));
-        // Transport the authored thigh frame to the reach direction before
-        // choosing the knee plane. Directly projecting its forward axis becomes
-        // singular at a 90-degree FK pitch even for an ordinary standing target.
-        Vector3 thighDirection = (knee.Position - hip.Position).normalized;
-        Quaternion align = Vector3.Dot(thighDirection, direction) < -.999999f
-            ? Quaternion.AngleAxis(180f, Vector3.ProjectOnPlane(hip.Rotation * Vector3.right, thighDirection))
-            : Quaternion.FromToRotation(thighDirection, direction);
-        Vector3 pole = align * (hip.Rotation * Vector3.forward);
-        Vector3 normal = pole - direction * Vector3.Dot(pole, direction);
-        if (normal.sqrMagnitude < 0.000001f)
+        bool toeEnabled = leg.HasToeIk && (leg.ToeEnabled == null || leg.ToeEnabled.Sample(frame));
+        Vector3 upperFk = knee.Position - hip.Position;
+        Vector3 lowerFk = ankle.Position - knee.Position;
+        Vector3 fkReach = ankle.Position - hip.Position;
+        // A collapsed FK segment supplies no orientation frame for retargeting.
+        bool baked = toeEnabled && leg.SourceToeDirection.HasValue && upperFk.sqrMagnitude > 1e-10f &&
+            lowerFk.sqrMagnitude > 1e-10f && fkReach.sqrMagnitude > 1e-10f;
+        Quaternion carry = Quaternion.identity;
+        Vector3 normal = Vector3.zero;
+        if (baked)
         {
-            pole = hip.Rotation * Vector3.up;
-            normal = pole - direction * Vector3.Dot(pole, direction);
+            carry = AlignToReach(fkReach.normalized, direction, hip.Rotation);
+            normal = Vector3.ProjectOnPlane(carry * upperFk, direction);
         }
+        // A straight FK leg has no bend plane. Its thigh still supplies the
+        // same pole used by the ordinary controller-driven solve.
+        if (!baked || normal.sqrMagnitude < 1e-10f)
+            normal = ControllerKneePole(hip.Rotation, upperFk.normalized, direction);
         normal.Normalize();
         Vector3 kneeTarget = hip.Position + direction * along + normal * bend;
         Vector3 end = hip.Position + direction * reach;
-        // Resolve direction AND hinge axis. Two unrelated shortest swings leave
-        // an arbitrary relative twist, whose cached interpolation can collapse
-        // a bent knee through straight when the knee plane turns.
         Vector3 hinge = Vector3.Cross(normal, direction);
-        hip.Rotation = Quaternion.LookRotation(kneeTarget - hip.Position, hinge) * leg.UpperBasisInverse;
-        knee.Rotation = Quaternion.LookRotation(end - kneeTarget, hinge) * leg.LowerBasisInverse;
+        Quaternion upperBasis = leg.UpperBasisInverse, lowerBasis = leg.LowerBasisInverse;
+        if (baked)
+        {
+            // Carry thigh and shin together, then bend both about the same
+            // hinge. The original FK frames retain the roll around each bone.
+            upperBasis = Quaternion.Inverse(Quaternion.LookRotation(carry * upperFk, hinge)) * carry * hip.Rotation;
+            lowerBasis = Quaternion.Inverse(Quaternion.LookRotation(carry * lowerFk, hinge)) * carry * knee.Rotation;
+        }
+        hip.Rotation = Quaternion.LookRotation(kneeTarget - hip.Position, hinge) * upperBasis;
+        knee.Rotation = Quaternion.LookRotation(end - kneeTarget, hinge) * lowerBasis;
         knee.Position = kneeTarget;
         ankle.Position = end;
-        // Leg IK rotates the two parents. Preserve ankle FK under those parents.
-        // A toe target constrains direction, not the roll of its IK controller.
-        ankle.Rotation = knee.Rotation * ankleLocal;
-        Quaternion footReference = ankle.Rotation;
         Vector3 restToe = toe.RestPosition - ankle.RestPosition;
-        if (leg.HasToeIk && (leg.ToeEnabled == null || leg.ToeEnabled.Sample(frame)))
+        if (baked)
         {
-            // Keep the control-pair lever independent of an unreachable ankle.
-            Vector3 target = nodes[leg.ToeIk].Position - ik.Position;
-            if (target.sqrMagnitude > 0.000001f && restToe.sqrMagnitude > 0.000001f)
-            {
-                // Resolve both axes together. A second unrestricted FromTo can
-                // reverse the toe when the sole normals oppose one another.
-                // Use the authored FK sole, not the IK controller's
-                // up vector. This keeps authored foot rolls instead of forcing
-                // every foot upright or inheriting an unrelated control roll.
-                Vector3 up = Vector3.ProjectOnPlane(footReference * Vector3.up, target);
-                float strength = up.sqrMagnitude;
-                if (strength < 1f)
-                {
-                    // Near a sole/target parallelism, its projected up axis is
-                    // ill-conditioned. A toe swing from FK is well-conditioned
-                    // there (the sole and toe axes are distinct). Blend only
-                    // this roll reference, without changing the toe constraint.
-                    Quaternion swing = Quaternion.FromToRotation(footReference * restToe, target);
-                    Vector3 carried = Vector3.ProjectOnPlane(swing * (footReference * Vector3.up), target).normalized;
-                    Vector3 forward = target.normalized;
-                    float angle = Mathf.Atan2(Vector3.Dot(forward, Vector3.Cross(carried, up)),
-                        Vector3.Dot(carried, up)) * Mathf.Rad2Deg;
-                    // Squared projected length is the conditioning of this
-                    // axis: full influence when perpendicular, none at a pole.
-                    up = Quaternion.AngleAxis(angle * strength, forward) * carried;
-                }
-                ankle.Rotation = Quaternion.LookRotation(target, up) * leg.ToeBasisInverse;
-                // A toe target leaves bank unconstrained. Recover the foot
-                // controller's lateral tilt, measured relative to the shared
-                // motion root. Its right-axis elevation is independent of yaw
-                // and does not import the upside-down sole of a sagittal flip.
-                // Apply only around the toe axis, preserving the solved aim.
-                Quaternion control = Quaternion.Inverse(nodes[0].Rotation) * ik.Rotation;
-                float bank = Mathf.Asin(Mathf.Clamp((control * Vector3.right).y, -1f, 1f)) * Mathf.Rad2Deg;
-                ankle.Rotation = Quaternion.AngleAxis(bank, target) * ankle.Rotation;
-            }
+            // Both rotations act on the source lever. Apply only the toe aim
+            // correction to the original world FK foot; its bank is already authored.
+            Vector3 sourceToe = leg.SourceToeDirection.Value;
+            ankle.Rotation = Quaternion.FromToRotation(ankle.Rotation * sourceToe, ik.Rotation * sourceToe) * ankle.Rotation;
+        }
+        else
+        {
+            ankle.Rotation = knee.Rotation * ankleLocal;
+            if (toeEnabled) AimControllerFoot(leg, ankle, ik, restToe);
         }
         toe.Position = ankle.Position + ankle.Rotation * restToe;
         Quaternion toeLocal = toe.Track != null ? ConvertRotation(toe.Track.Sample(frame).Rotation) : Quaternion.identity;
         toe.Rotation = ankle.Rotation * toeLocal;
+    }
+
+    private static Quaternion AlignToReach(Vector3 from, Vector3 direction, Quaternion thigh) =>
+        Vector3.Dot(from, direction) < -.999999f
+            ? Quaternion.AngleAxis(180f, Vector3.ProjectOnPlane(thigh * Vector3.right, from))
+            : Quaternion.FromToRotation(from, direction);
+
+    private static Vector3 ControllerKneePole(Quaternion thigh, Vector3 from, Vector3 direction)
+    {
+        Quaternion align = AlignToReach(from, direction, thigh);
+        Vector3 pole = align * (thigh * Vector3.forward);
+        Vector3 normal = pole - direction * Vector3.Dot(pole, direction);
+        if (normal.sqrMagnitude < .000001f)
+        {
+            pole = thigh * Vector3.up;
+            normal = pole - direction * Vector3.Dot(pole, direction);
+        }
+        return normal;
+    }
+
+    private void AimControllerFoot(Leg leg, Node ankle, Node ik, Vector3 restToe)
+    {
+        Quaternion footReference = ankle.Rotation;
+        // Keep the control-pair lever independent of an unreachable ankle.
+        Vector3 target = nodes[leg.ToeIk].Position - ik.Position;
+        if (!(target.sqrMagnitude > .000001f && restToe.sqrMagnitude > .000001f)) return;
+        // Resolve the toe direction and sole normal together.
+        Vector3 up = Vector3.ProjectOnPlane(footReference * Vector3.up, target);
+        float strength = up.sqrMagnitude;
+        if (strength < 1f)
+        {
+            // Near parallelism, carry the FK sole through the toe swing and
+            // weight the projected up axis by its conditioning.
+            Quaternion swing = Quaternion.FromToRotation(footReference * restToe, target);
+            Vector3 carried = Vector3.ProjectOnPlane(swing * (footReference * Vector3.up), target).normalized;
+            Vector3 forward = target.normalized;
+            float angle = Mathf.Atan2(Vector3.Dot(forward, Vector3.Cross(carried, up)),
+                Vector3.Dot(carried, up)) * Mathf.Rad2Deg;
+            up = Quaternion.AngleAxis(angle * strength, forward) * carried;
+        }
+        ankle.Rotation = Quaternion.LookRotation(target, up) * leg.ToeBasisInverse;
+        // These controller-driven clips supply their bank relative to the root.
+        Quaternion control = Quaternion.Inverse(nodes[0].Rotation) * ik.Rotation;
+        float bank = Mathf.Asin(Mathf.Clamp((control * Vector3.right).y, -1f, 1f)) * Mathf.Rad2Deg;
+        ankle.Rotation = Quaternion.AngleAxis(bank, target) * ankle.Rotation;
     }
 
 }

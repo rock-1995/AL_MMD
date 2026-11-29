@@ -75,7 +75,7 @@ internal sealed class DancePointPicker : IDisposable
         CaptureUI();
         CaptureCamera();
         CreateHint();
-        clothes.Create(overlay.transform, Plugin.Session.Human, instructions.font);
+        clothes.Create(overlay.transform, Plugin.Session.Center, instructions.font);
         Plugin.Logger.LogInfo($"Surface-first position picker: map={mapId}, points={points.Count}, asset={info.Asset}");
     }
 
@@ -280,7 +280,8 @@ internal sealed class DancePointPicker : IDisposable
         placementBaseY = position.y;
         pointCtrl.HideAll(); candidate.Active = false; hasCandidate = false;
         surfaces.Dispose();
-        preview.Begin(Plugin.Session.Actor, Plugin.Session.Human, Position, Rotation);
+        var center = Plugin.Session.Center;
+        preview.Begin(center.Actor, center.Human, Position, Rotation);
         Facing = true;
         facingPanel.Create(overlay.transform, instructions.font, Rotation.eulerAngles.y, SetFacing, SetHeight);
         UpdateHint();

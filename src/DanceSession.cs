@@ -42,9 +42,10 @@ internal sealed partial class DanceSession : IDisposable
     public bool Busy => phase != Phase.Idle;
     public bool Selecting => phase == Phase.Selecting;
     public bool Dancing => phase == Phase.Dancing;
+    public bool UsesFreeController(ILLGAMES.Unity.CameraControllerEX instance) => Dancing && camera.UsesFreeController(instance);
     public bool OwnsRig => phase == Phase.Preparing || phase == Phase.Dancing;
     public Human Human => human;
-    public Heroine Actor => heroine;
+    public DanceRoster.Choice Center => roster.At(0);
 
     private void LoadSong(SongCatalog.Song selection)
     {
@@ -68,7 +69,7 @@ internal sealed partial class DanceSession : IDisposable
         }
         if (phase == Phase.Preparing)
         {
-            menu.DrawProgress(songName, PreparationProgress);
+            menu.DrawProgress(songName, PreparationProgress, song.Camera == null);
             return;
         }
         if (phase != Phase.ChoosingSong) return;
@@ -136,14 +137,13 @@ internal sealed partial class DanceSession : IDisposable
             {
                 if (human == null || !human.Transform || !command || !command._isOpen || command.Target?.Pointer != heroine?.Pointer)
                 { Stop("target left during preprocessing"); return; }
-                if (AdvancePerformers()) PlayPreparedDance();
+                if (AdvancePerformers() && AdvanceCameraPreparation()) PlayPreparedDance();
             }
             if (Dancing)
             {
                 if (human == null || !human.Transform || !command || !command._isOpen || command.Target?.Pointer != heroine?.Pointer) { Stop("conversation ended"); return; }
                 if (!audio.Playing && Time.realtimeSinceStartup - began > 0.2f)
                 { Stop("music complete"); return; }
-                camera.Tick();
                 if (Time.realtimeSinceStartup >= reportTime) Report();
             }
         }
@@ -166,7 +166,12 @@ internal sealed partial class DanceSession : IDisposable
         audio.Load(loaded.Audio);
         loaded.Audio = null; // AudioClip owns its PCM copy; allow decoding buffers to be collected.
         song = loaded;
-        Plugin.Logger.LogInfo($"{songName} ready: music={audio.Duration:F3}s; parts={song.Parts.Length}; camera={song.Camera.Camera.Count} keys.");
+        if (song.Camera == null)
+        {
+            useFreeCamera = true;
+            Plugin.Logger.LogWarning($"{songName}: camera.vmd missing; using free camera.");
+        }
+        Plugin.Logger.LogInfo($"{songName} ready: music={audio.Duration:F3}s; parts={song.Parts.Length}; camera={song.Camera?.Camera.Count ?? 0} keys.");
     }
 
     private void RequestDance()
@@ -237,7 +242,7 @@ internal sealed partial class DanceSession : IDisposable
     private void PlayPreparedDance()
     {
         menu.Dispose();
-        Plugin.Logger.LogInfo($"{songName}: motion preprocessing finished in {Time.realtimeSinceStartup - began:F2}s.");
+        Plugin.Logger.LogInfo($"{songName}: dance preprocessing finished in {Time.realtimeSinceStartup - began:F2}s.");
         var cameraManager = SingletonInitializer<ActionMapCameraManager>._instance;
         if (!useFreeCamera) camera.Capture(cameraManager);
         lighting.Capture();
@@ -360,8 +365,9 @@ internal sealed partial class DanceSession : IDisposable
 
     private void ApplyCamera()
     {
+        if (useFreeCamera) return;
         long start = Stopwatch.GetTimestamp();
-        if (camera.IsFree) camera.ApplyFree();
+        if (preparedCamera != null) camera.Apply(preparedCamera.Sample(seconds * 30f));
         else camera.Apply(song.Camera.Camera.Sample(seconds * 30f), stagePosition, stageRotation, rig.CameraScale);
         workTicks += Stopwatch.GetTimestamp() - start;
     }
@@ -396,6 +402,7 @@ internal sealed partial class DanceSession : IDisposable
         Plugin.Songs.Clear();
         loading = null;
         song = null;
+        preparedCamera = null;
         try { picker?.Dispose(); } catch (Exception ex) { Plugin.LogError("Restore point selection", ex); }
         picker = null;
         try { audio.Dispose(); } catch (Exception ex) { Plugin.LogError("Restore audio", ex); }

@@ -15,8 +15,9 @@ internal sealed class LoadedSong
     public static LoadedSong Read(string directory)
     {
         var parts = ReadParts(directory);
+        string cameraPath = Path.Combine(directory, "camera.vmd");
         return new LoadedSong { Parts = parts,
-            Camera = VmdMotion.Load(Path.Combine(directory, "camera.vmd")),
+            Camera = File.Exists(cameraPath) ? VmdMotion.Load(cameraPath) : null,
             Audio = WavAudio.Load(Path.Combine(directory, "music.wav")) };
     }
 
