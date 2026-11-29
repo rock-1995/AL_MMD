@@ -7,12 +7,18 @@ AL Heels is optional and provides heel support.
 
 Extract the release ZIP into the game folder. Put each song in its own folder under
 `BepInEx/plugins/AL_MMD/Songs` with `music.wav` and `motion.vmd`. Add `camera.vmd`
-for a recorded camera or turn on the free camera in the song menu. Press **D**
+for a recorded camera. Without it, the plugin shows a notice while preparing and
+uses the free camera for that dance. You can also turn on the free camera in the
+song menu. Press **D**
 to open the menu or stop playback. **G** cycles gaze modes.
 
+Enter the performer count in the song menu, or use the minus/plus buttons (minimum
+1, no fixed six-person limit). Scroll the performer list to select each slot.
+
 For separate performer motions, use `dancers/<part>/motion.vmd` inside the song
-folder. The free camera uses right-drag to orbit, middle-drag to pan, and the wheel
-to zoom.
+folder. During playback, the free camera uses the game's HScene controls. Drag
+with the left button to orbit, drag with the middle button to pan, or scroll to
+zoom. Press **R** to return to the starting view in front of the center performer.
 
 The [example layouts](examples/Songs) use empty placeholder files for single and
 multiple performers. Replace the placeholders with your own files before copying
