@@ -18,7 +18,7 @@ namespace ALMMD;
 public sealed class Plugin : BasePlugin
 {
     public const string Id = "local.al.mmd";
-    internal const string Version = "0.4.10";
+    internal const string Version = "0.4.13";
     internal static ManualLogSource Logger;
     internal static DanceSession Session;
     internal static SongCatalog Songs;

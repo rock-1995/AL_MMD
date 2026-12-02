@@ -2,6 +2,8 @@ namespace ALMMD;
 
 internal sealed class LoadedSong
 {
+    private static readonly string[] MusicFileNames = { "music.wav", "music.flac", "music.mp3", "music.ogg", "music.m4a", "music.aac" };
+
     internal sealed class Part
     {
         public string Name;
@@ -10,18 +12,49 @@ internal sealed class LoadedSong
     }
     public Part[] Parts;
     public VmdMotion Camera;
-    public WavAudio Audio;
+    public PcmAudio Audio;
 
     public static LoadedSong Read(string directory)
     {
-        var parts = ReadParts(directory);
-        string cameraPath = Path.Combine(directory, "camera.vmd");
-        return new LoadedSong { Parts = parts,
-            Camera = File.Exists(cameraPath) ? VmdMotion.Load(cameraPath) : null,
-            Audio = WavAudio.Load(Path.Combine(directory, "music.wav")) };
+        var files = VmdFiles(directory);
+        string music = FindMusic(directory);
+        string extension = Path.GetExtension(music);
+        return new LoadedSong { Parts = ReadParts(directory, files),
+            Camera = files.TryGetValue("camera", out var cameraPath) ? VmdMotion.Load(cameraPath) : null,
+            Audio = extension switch
+            {
+                ".wav" => WavAudio.Load(music),
+                ".ogg" => VorbisAudio.Load(music),
+                _ when OperatingSystem.IsWindows() => MediaFoundationAudio.Load(music),
+                _ => throw new PlatformNotSupportedException("This audio format requires Windows Media Foundation.")
+            } };
     }
 
-    internal static Part[] ReadParts(string directory)
+    private static string FindMusic(string directory)
+    {
+        foreach (string name in MusicFileNames)
+        {
+            string path = Path.Combine(directory, name);
+            if (File.Exists(path)) return path;
+        }
+        throw new FileNotFoundException($"Expected one of {string.Join(", ", MusicFileNames)} in: {directory}");
+    }
+
+    private static Dictionary<string, string> VmdFiles(string directory)
+    {
+        // Keep one file per role. An explicitly tagged version wins if both are present.
+        return Directory.EnumerateFiles(directory, "*.vmd")
+            .Select(path => (Name: VmdMotion.ParseFileName(path), Path: path))
+            .OrderByDescending(f => f.Name.FovMod)
+            .ThenByDescending(f => f.Name.RateTagged)
+            .ThenBy(f => f.Path, StringComparer.OrdinalIgnoreCase)
+            .DistinctBy(f => f.Name.Stem, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(f => f.Name.Stem, f => f.Path, StringComparer.OrdinalIgnoreCase);
+    }
+
+    internal static Part[] ReadParts(string directory) => ReadParts(directory, VmdFiles(directory));
+
+    private static Part[] ReadParts(string directory, Dictionary<string, string> files)
     {
         var parts = new List<Part>();
         // Explicit person folders avoid confusing alternate model adaptations
@@ -30,19 +63,18 @@ internal sealed class LoadedSong
         if (Directory.Exists(dancers))
         {
             foreach (string part in Directory.EnumerateDirectories(dancers).OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
-                AddPart(parts, part, "motion", VmdMotion.Load(Path.Combine(part, "motion.vmd")));
+                AddPart(parts, part, "motion", VmdFiles(part));
         }
         else
         {
             // motion.vmd / motion_1.vmd / motion_2.vmd and model1/model2.
             // Keep the established motion.vmd at index zero.
-            var files = Directory.EnumerateFiles(directory, "*.vmd")
-                .Where(p => IsPartName(Path.GetFileNameWithoutExtension(p)))
-                .OrderBy(p => Path.GetFileName(p).Equals("motion.vmd", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
-                .ThenBy(p => PartNumber(Path.GetFileNameWithoutExtension(p)))
-                .ThenBy(p => p, StringComparer.OrdinalIgnoreCase);
-            foreach (string path in files)
-                AddPart(parts, directory, Path.GetFileNameWithoutExtension(path), VmdMotion.Load(path));
+            var names = files.Keys.Where(IsPartName)
+                .OrderBy(name => name.Equals("motion", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                .ThenBy(PartNumber)
+                .ThenBy(name => name, StringComparer.OrdinalIgnoreCase);
+            foreach (string name in names)
+                AddPart(parts, directory, name, files);
         }
         if (parts.Count == 0) throw new InvalidDataException("The song folder contains no character-motion VMD files: " + directory);
         return parts.ToArray();
@@ -61,15 +93,14 @@ internal sealed class LoadedSong
         while (first > 0 && char.IsDigit(name[first - 1])) first--;
         return int.TryParse(name.Substring(first), out int n) ? n : -1;
     }
-    private static void AddPart(List<Part> parts, string directory, string name, VmdMotion motion)
+    private static void AddPart(List<Part> parts, string directory, string name, Dictionary<string, string> files)
     {
+        var motion = VmdMotion.Load(files.GetValueOrDefault(name) ?? Path.Combine(directory, name + ".vmd"));
         string suffix = name.StartsWith("motion", StringComparison.OrdinalIgnoreCase) ? name.Substring(6) : name.Substring(5);
         VmdMotion Companion(string kind)
         {
-            string specific = Path.Combine(directory, kind + suffix + ".vmd");
-            string shared = Path.Combine(directory, kind + ".vmd");
-            return File.Exists(specific) ? VmdMotion.Load(specific) :
-                File.Exists(shared) ? VmdMotion.Load(shared) : motion;
+            string path = files.GetValueOrDefault(kind + suffix) ?? files.GetValueOrDefault(kind);
+            return path != null ? VmdMotion.Load(path) : motion;
         }
         var face = Companion("face");
         parts.Add(new Part { Name = Path.GetFileName(directory) + "/" + name,

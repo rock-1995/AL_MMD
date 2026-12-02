@@ -244,7 +244,7 @@ internal sealed class DanceFace : IDisposable
     public bool Owns(FaceBlendShape other) => controller && other && controller.Pointer == other.Pointer;
     public Action<CancellationToken> CreatePreparation()
     {
-        uint last = Math.Max(motion?.LastFrame ?? 0, Math.Max(facial?.LastFrame ?? 0, lips?.LastFrame ?? 0));
+        double last = Math.Max(motion?.TimelineLastFrame ?? 0, Math.Max(facial?.TimelineLastFrame ?? 0, lips?.TimelineLastFrame ?? 0));
         // Snapshot managed inputs on the main thread. Cancellation/disposal may
         // clear the renderer bindings while this worker finishes its own data.
         var inputs = groups.Select(g => (Group: g, Targets: g.Targets.ToArray(), Inputs: g.Channels.Select(c =>

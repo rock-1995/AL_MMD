@@ -1,15 +1,17 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace ALMMD;
 
 // All positions/rotations remain in VMD coordinates. Conversion belongs to the rig/camera.
-// Samples take an absolute VMD frame (audio seconds * 30), never accumulated delta time.
+// Callers use a shared 30-frame timeline. Each track maps it to its file's source frames.
 public readonly struct BonePose
 {
     public readonly Vector3 Position;
@@ -76,11 +78,14 @@ internal readonly struct CameraKey
     public readonly uint Frame;
     public readonly CameraPose Pose;
     public readonly Bezier X, Y, Z, R, D, F;
-    public CameraKey(uint frame, CameraPose pose, byte[] p)
+    public CameraKey(uint frame, CameraPose pose, byte[] p, bool fovMod)
     {
-        Frame = frame; Pose = pose;
+        Frame = frame;
+        // Float FOV cameras store the lens angle and its curve in the distance channel.
+        // Their XYZ track already holds the camera position.
+        Pose = fovMod ? new CameraPose(pose.Position, pose.RotationRadians, 0f, pose.Distance, pose.Perspective) : pose;
         X = Curve(p, 0); Y = Curve(p, 4); Z = Curve(p, 8);
-        R = Curve(p, 12); D = Curve(p, 16); F = Curve(p, 20);
+        R = Curve(p, 12); D = Curve(p, 16); F = fovMod ? D : Curve(p, 20);
     }
     private static Bezier Curve(byte[] p, int i) => new(p[i], p[i + 2], p[i + 1], p[i + 3]);
 }
@@ -105,13 +110,15 @@ public sealed class BoneTrack
 {
     private readonly BoneKey[] keys;
     private readonly uint[] frames;
+    private readonly double sourceFramesPerFrame;
     public string Name { get; }
     public int Count => keys.Length;
     public uint LastFrame => frames[^1];
     internal bool HasPositionOffsets => Array.Exists(keys, k => k.Pose.Position != Vector3.Zero);
-    internal BoneTrack(string name, IEnumerable<BoneKey> source)
+    internal BoneTrack(string name, IEnumerable<BoneKey> source, double sourceFramesPerFrame)
     {
         Name = name;
+        this.sourceFramesPerFrame = sourceFramesPerFrame;
         keys = source.GroupBy(k => k.Frame).Select(g => g.Last()).OrderBy(k => k.Frame).ToArray();
         frames = keys.Select(k => k.Frame).ToArray();
     }
@@ -180,6 +187,7 @@ public sealed class BoneTrack
 
     public BonePose Sample(float frame)
     {
+        frame = (float)(frame * sourceFramesPerFrame);
         int i = FrameSearch.Lower(frames, frame);
         if (i < 0) return keys[0].Pose;
         if (i >= keys.Length - 1) return keys[^1].Pose;
@@ -195,6 +203,7 @@ public sealed class BoneTrack
     // two default rotations contains no authored gaze, even if keys exist.
     internal bool HasAuthoredRotation(float frame)
     {
+        frame = (float)(frame * sourceFramesPerFrame);
         int i = FrameSearch.Lower(frames, frame);
         if (i < 0) return false;
         static bool Authored(Quaternion q) => q.X * q.X + q.Y * q.Y + q.Z * q.Z > 1e-12f;
@@ -207,17 +216,20 @@ public sealed class MorphTrack
 {
     private readonly uint[] frames;
     private readonly float[] weights;
+    private readonly double sourceFramesPerFrame;
     public string Name { get; }
     public int Count => frames.Length;
     public uint LastFrame => frames[^1];
-    internal MorphTrack(string name, IEnumerable<(uint Frame, float Weight)> source)
+    internal MorphTrack(string name, IEnumerable<(uint Frame, float Weight)> source, double sourceFramesPerFrame)
     {
         Name = name;
+        this.sourceFramesPerFrame = sourceFramesPerFrame;
         var sorted = source.GroupBy(k => k.Frame).Select(g => g.Last()).OrderBy(k => k.Frame).ToArray();
         frames = sorted.Select(k => k.Frame).ToArray(); weights = sorted.Select(k => k.Weight).ToArray();
     }
     public float Sample(float frame)
     {
+        frame = (float)(frame * sourceFramesPerFrame);
         int i = FrameSearch.Lower(frames, frame);
         if (i < 0) return weights[0];
         if (i >= frames.Length - 1) return weights[^1];
@@ -229,15 +241,18 @@ public sealed class SwitchTrack
 {
     private readonly uint[] frames;
     private readonly bool[] enabled;
+    private readonly double sourceFramesPerFrame;
     public int Count => frames.Length;
     public uint LastFrame => frames.Length == 0 ? 0 : frames[^1];
-    internal SwitchTrack(IEnumerable<(uint Frame, bool Enabled)> source)
+    internal SwitchTrack(IEnumerable<(uint Frame, bool Enabled)> source, double sourceFramesPerFrame)
     {
+        this.sourceFramesPerFrame = sourceFramesPerFrame;
         var sorted = source.GroupBy(k => k.Frame).Select(g => g.Last()).OrderBy(k => k.Frame).ToArray();
         frames = sorted.Select(k => k.Frame).ToArray(); enabled = sorted.Select(k => k.Enabled).ToArray();
     }
     public bool Sample(float frame)
     {
+        frame = (float)(frame * sourceFramesPerFrame);
         int i = FrameSearch.Lower(frames, frame);
         return i < 0 || enabled[i];
     }
@@ -249,8 +264,10 @@ public sealed class CameraTrack
     private readonly uint[] frames;
     public int Count => keys.Length;
     public uint LastFrame => frames.Length == 0 ? 0 : frames[^1];
-    internal CameraTrack(IEnumerable<CameraKey> source)
+    internal double SourceFramesPerFrame { get; }
+    internal CameraTrack(IEnumerable<CameraKey> source, double sourceFramesPerFrame)
     {
+        SourceFramesPerFrame = sourceFramesPerFrame;
         keys = source.GroupBy(k => k.Frame).Select(g => g.Last()).OrderBy(k => k.Frame).ToArray();
         frames = keys.Select(k => k.Frame).ToArray();
     }
@@ -260,7 +277,9 @@ public sealed class CameraTrack
             if (frames[i] - frames[i - 1] <= 1) yield return frames[i];
     }
 
-    public CameraPose Sample(float frame)
+    public CameraPose Sample(float frame) => SampleSourceFrame((float)(frame * SourceFramesPerFrame));
+
+    internal CameraPose SampleSourceFrame(float frame)
     {
         if (keys.Length == 0) return new(Vector3.Zero, Vector3.Zero, -45, 30, true);
         int i = FrameSearch.Lower(frames, frame);
@@ -283,6 +302,23 @@ public sealed class CameraTrack
 public sealed class VmdMotion
 {
     public const float FramesPerSecond = 30f;
+    private static readonly Regex RateSuffix = new(@"[ _-]*([0-9]+(?:\.[0-9]+)?)fps\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex FovModTag = new(@"(?:[ _-]+for)?[ _-]*fov[ _-]*mod(?=\z|[ _-])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    internal static (string Stem, double Fps, bool FovMod, bool RateTagged) ParseFileName(string path)
+    {
+        string stem = Path.GetFileNameWithoutExtension(path);
+        var format = FovModTag.Match(stem);
+        if (format.Success) stem = stem.Remove(format.Index, format.Length);
+        var match = RateSuffix.Match(stem);
+        if (match.Success && double.TryParse(match.Groups[1].Value, NumberStyles.AllowDecimalPoint,
+            CultureInfo.InvariantCulture, out double fps) && double.IsFinite(fps) && fps > 0)
+            return (stem.Substring(0, match.Index), fps, format.Success, true);
+        return (stem, FramesPerSecond, format.Success, false);
+    }
+
+    public double SourceFramesPerSecond { get; }
     public string ModelName { get; }
     public IReadOnlyDictionary<string, BoneTrack> Bones { get; }
     public IReadOnlyDictionary<string, MorphTrack> Morphs { get; }
@@ -291,10 +327,12 @@ public sealed class VmdMotion
     public CameraTrack Camera { get; }
     internal (Vector3? Left, Vector3? Right) SourceToeDirections { get; }
     public uint LastFrame { get; }
-    public double DurationSeconds => LastFrame / 30.0;
-    private VmdMotion(string modelName, Dictionary<string, BoneTrack> bones, Dictionary<string, MorphTrack> morphs,
+    public double DurationSeconds => LastFrame / SourceFramesPerSecond;
+    internal double TimelineLastFrame => LastFrame * (FramesPerSecond / SourceFramesPerSecond);
+    private VmdMotion(string modelName, double fps, Dictionary<string, BoneTrack> bones, Dictionary<string, MorphTrack> morphs,
         Dictionary<string, SwitchTrack> ik, SwitchTrack visibility, CameraTrack camera)
     {
+        SourceFramesPerSecond = fps;
         ModelName = modelName; Bones = new ReadOnlyDictionary<string, BoneTrack>(bones);
         Morphs = new ReadOnlyDictionary<string, MorphTrack>(morphs); Ik = new ReadOnlyDictionary<string, SwitchTrack>(ik);
         Visibility = visibility; Camera = camera;
@@ -324,6 +362,7 @@ public sealed class VmdMotion
 
     public static VmdMotion Load(string path)
     {
+        var fileName = ParseFileName(path);
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         var sjis = Encoding.GetEncoding(932);
         using var stream = File.OpenRead(path);
@@ -353,7 +392,7 @@ public sealed class VmdMotion
         {
             uint frame = r.ReadUInt32(); float distance = r.ReadSingle(); Vector3 position = Vector(r), rotation = Vector(r);
             byte[] curve = ReadBytes(r, 24); uint fov = r.ReadUInt32(); bool perspective = r.ReadByte() == 0;
-            cameras.Add(new CameraKey(frame, new CameraPose(position, rotation, distance, fov, perspective), curve));
+            cameras.Add(new CameraKey(frame, new CameraPose(position, rotation, distance, fov, perspective), curve, fileName.FovMod));
         }
         n = OptionalCount(r, 28); Skip(r, n * 28L); // Light track is intentionally not used by this player.
         n = OptionalCount(r, 9); Skip(r, n * 9L); // Self shadow track.
@@ -363,9 +402,13 @@ public sealed class VmdMotion
             uint frame = r.ReadUInt32(); visible.Add((frame, r.ReadByte() != 0)); uint count = Count(r, 21);
             for (uint j = 0; j < count; j++) { string name = Name(r, 20, sjis); Add(ik, name, (frame, r.ReadByte() != 0)); }
         }
-        return new VmdMotion(model, bones.ToDictionary(p => p.Key, p => new BoneTrack(p.Key, p.Value), StringComparer.Ordinal),
-            morphs.ToDictionary(p => p.Key, p => new MorphTrack(p.Key, p.Value), StringComparer.Ordinal),
-            ik.ToDictionary(p => p.Key, p => new SwitchTrack(p.Value), StringComparer.Ordinal), new SwitchTrack(visible), new CameraTrack(cameras));
+        double fps = fileName.Fps;
+        double ratio = fps / FramesPerSecond;
+        return new VmdMotion(model, fps,
+            bones.ToDictionary(p => p.Key, p => new BoneTrack(p.Key, p.Value, ratio), StringComparer.Ordinal),
+            morphs.ToDictionary(p => p.Key, p => new MorphTrack(p.Key, p.Value, ratio), StringComparer.Ordinal),
+            ik.ToDictionary(p => p.Key, p => new SwitchTrack(p.Value, ratio), StringComparer.Ordinal),
+            new SwitchTrack(visible, ratio), new CameraTrack(cameras, ratio));
     }
     private static void Add<T>(Dictionary<string, List<T>> dict, string name, T value)
     { if (!dict.TryGetValue(name, out var list)) dict.Add(name, list = new List<T>()); list.Add(value); }
@@ -387,15 +430,38 @@ public sealed class VmdMotion
     { byte[] b = r.ReadBytes(count); if (b.Length != count) throw new EndOfStreamException(); return b; }
 }
 
-public sealed class WavAudio
+public class PcmAudio
 {
     public int Channels { get; }
     public int SampleRate { get; }
     public float[] Samples { get; } // Interleaved, ready for Unity AudioClip.SetData.
     public int FrameCount => Samples.Length / Channels;
     public double DurationSeconds => FrameCount / (double)SampleRate;
-    private WavAudio(int channels, int sampleRate, float[] samples)
+    internal PcmAudio(int channels, int sampleRate, float[] samples)
     { Channels = channels; SampleRate = sampleRate; Samples = samples; }
+
+    internal static void DecodeSamples(ReadOnlySpan<byte> buffer, Span<float> samples, int bits, bool ieeeFloat)
+    {
+        int bytesPerSample = bits / 8;
+        for (int i = 0, p = 0; i < samples.Length; i++, p += bytesPerSample)
+        {
+            if (ieeeFloat) samples[i] = BitConverter.ToSingle(buffer.Slice(p));
+            else if (bits == 8) samples[i] = (buffer[p] - 128) / 128f;
+            else if (bits == 16) samples[i] = (short)(buffer[p] | buffer[p + 1] << 8) / 32768f;
+            else if (bits == 24)
+            {
+                int value = buffer[p] | buffer[p + 1] << 8 | buffer[p + 2] << 16;
+                samples[i] = (value << 8 >> 8) / 8388608f;
+            }
+            else samples[i] = BitConverter.ToInt32(buffer.Slice(p)) / 2147483648f;
+        }
+    }
+}
+
+public sealed class WavAudio : PcmAudio
+{
+    private WavAudio(int channels, int sampleRate, float[] samples) : base(channels, sampleRate, samples) { }
+
     public static WavAudio Load(string path)
     {
         using var stream = File.OpenRead(path);
@@ -443,16 +509,7 @@ public sealed class WavAudio
             int count = Math.Min(16384, samples.Length - offset), bytes = count * bytesPerSample, read = 0;
             while (read < bytes)
             { int got = stream.Read(buffer, read, bytes - read); if (got == 0) throw new EndOfStreamException(); read += got; }
-            for (int i = 0, p = 0; i < count; i++, p += bytesPerSample)
-            {
-                float value;
-                if (format == 3) value = BitConverter.ToSingle(buffer, p);
-                else if (bits == 16) value = (short)(buffer[p] | buffer[p + 1] << 8) / 32768f;
-                else if (bits == 24)
-                { int value24 = buffer[p] | buffer[p + 1] << 8 | buffer[p + 2] << 16; value = (value24 << 8 >> 8) / 8388608f; }
-                else value = BitConverter.ToInt32(buffer, p) / 2147483648f;
-                samples[offset + i] = value;
-            }
+            DecodeSamples(buffer.AsSpan(0, bytes), samples.AsSpan(offset, count), bits, format == 3);
             offset += count;
         }
         return new WavAudio(channels, rate, samples);

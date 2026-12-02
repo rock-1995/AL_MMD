@@ -16,7 +16,7 @@ internal sealed class PreparedGaze
             return motion.Bones.TryGetValue(name, out track) ? track : null;
         }
         Both = Find("両目"); Left = Find("左目"); Right = Find("右目");
-        uint last = Math.Max(motion.LastFrame, face?.LastFrame ?? 0);
+        double last = Math.Max(motion.TimelineLastFrame, face?.TimelineLastFrame ?? 0);
         coverage = new byte[checked((int)Math.Ceiling(last / FrameStep) + 1)];
         for (int i = 0; i < coverage.Length; i++)
         {

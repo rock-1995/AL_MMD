@@ -41,7 +41,7 @@ public sealed partial class DanceRig
 
     private void BeginPreprocessing()
     {
-        sampleCount = checked((int)Math.Ceiling(motion.LastFrame / PreparedTwists.FrameStep) + 1);
+        sampleCount = checked((int)Math.Ceiling(motion.TimelineLastFrame / PreparedTwists.FrameStep) + 1);
         sampleIndex = 0;
         BeginLegPreprocessing(left);
         BeginLegPreprocessing(right);

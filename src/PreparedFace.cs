@@ -9,7 +9,7 @@ internal sealed class PreparedFace
     public readonly float[][] Channels;
     public readonly float[] Neutral;
 
-    public PreparedFace(Input[] inputs, uint lastFrame, CancellationToken cancel)
+    public PreparedFace(Input[] inputs, double lastFrame, CancellationToken cancel)
     {
         int count = checked((int)Math.Ceiling(lastFrame / Step) + 7);
         Channels = new float[inputs.Length][];

@@ -8,7 +8,7 @@ internal readonly record struct PreparedCameraPose(
 
 internal sealed class PreparedDanceCamera
 {
-    internal const int SamplesPerFrame = 8; // 240 Hz for the 30 Hz VMD time base.
+    private readonly int samplesPerSourceFrame;
     private readonly PreparedCameraPose[] poses;
     private readonly bool[] cuts;
     private readonly CameraTrack track;
@@ -23,10 +23,12 @@ internal sealed class PreparedDanceCamera
         this.origin = origin;
         stageBasis = stageRotation * new Quaternion(0, 1, 0, 0);
         weights = new CameraSubjectWeights(motions, scales);
-        poses = new PreparedCameraPose[checked((int)track.LastFrame * SamplesPerFrame + 1)];
+        // Subdivide source frames so authored cuts stay exact on the roughly 240 Hz cache.
+        samplesPerSourceFrame = Math.Max(1, checked((int)Math.Round(8.0 / track.SourceFramesPerFrame)));
+        poses = new PreparedCameraPose[checked((int)track.LastFrame * samplesPerSourceFrame + 1)];
         cuts = new bool[poses.Length];
         foreach (uint frame in track.CutFrames())
-            cuts[frame * SamplesPerFrame] = true;
+            cuts[(int)frame * samplesPerSourceFrame] = true;
     }
 
     public float Progress => (float)next / poses.Length;
@@ -37,7 +39,7 @@ internal sealed class PreparedDanceCamera
         long start = Stopwatch.GetTimestamp();
         while (next < poses.Length)
         {
-            poses[next] = Evaluate(next / (float)SamplesPerFrame);
+            poses[next] = Evaluate(next / (float)samplesPerSourceFrame);
             next++;
             if (Stopwatch.GetTimestamp() - start >= budget) break;
         }
@@ -46,16 +48,17 @@ internal sealed class PreparedDanceCamera
         return true;
     }
 
-    private PreparedCameraPose Evaluate(float frame)
+    private PreparedCameraPose Evaluate(float sourceFrame)
     {
-        var pose = track.Sample(frame);
+        var pose = track.SampleSourceFrame(sourceFrame);
         var angles = -pose.RotationRadians;
         // Unity Euler uses Z, then X, then Y. Reflect the VMD X/Z axes
         // into stage coordinates with a half turn around Y.
         var raw = Quaternion.CreateFromYawPitchRoll(angles.Y, angles.X, angles.Z);
         var forward = Vector3.Transform(Vector3.UnitZ, raw);
         var position = pose.Position + pose.Distance * forward;
-        float scale = weights.ScaleAt(frame, pose, position, forward);
+        float timelineFrame = (float)(sourceFrame / track.SourceFramesPerFrame);
+        float scale = weights.ScaleAt(timelineFrame, pose, position, forward);
         return new(origin + Vector3.Transform(position * scale, stageBasis),
             stageBasis * raw, pose.FieldOfView, pose.Perspective,
             MathF.Abs(pose.Distance * scale) * MathF.Tan(pose.FieldOfView * (MathF.PI / 360)));
@@ -63,7 +66,7 @@ internal sealed class PreparedDanceCamera
 
     public PreparedCameraPose Sample(float frame)
     {
-        float sample = Math.Clamp(frame * SamplesPerFrame, 0, poses.Length - 1);
+        float sample = Math.Clamp((float)(frame * track.SourceFramesPerFrame * samplesPerSourceFrame), 0, poses.Length - 1);
         int index = (int)sample;
         float t = sample - index;
         var a = poses[index];

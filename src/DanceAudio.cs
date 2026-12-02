@@ -16,11 +16,11 @@ internal sealed class DanceAudio : IDisposable
     public bool Playing => source && source.isPlaying;
     public AudioSource Source => source;
 
-    public void Load(WavAudio wav)
+    public void Load(PcmAudio pcm)
     {
-        clip = AudioClip.Create("Girls (AL MMD)", wav.FrameCount, wav.Channels, wav.SampleRate, false);
+        clip = AudioClip.Create("Girls (AL MMD)", pcm.FrameCount, pcm.Channels, pcm.SampleRate, false);
         // Transfer once. No disk access, decoding or buffer allocation during playback.
-        var samples = new Il2CppStructArray<float>(wav.Samples);
+        var samples = new Il2CppStructArray<float>(pcm.Samples);
         if (!clip.SetData(samples, 0)) throw new InvalidOperationException("AudioClip.SetData failed");
         root = new GameObject("AL MMD Music");
         UnityEngine.Object.DontDestroyOnLoad(root);
