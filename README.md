@@ -3,6 +3,10 @@
 Plays MikuMikuDance motion files in AmanatsuLocation. Requires BepInEx 6 IL2CPP.
 AL Heels is optional and provides heel support.
 
+The song menu also requires the AL IMGUI patcher from [AL BepisPlugins r21.1.4.1](https://github.com/IllusionMods/BepisPlugins/releases/tag/r21.1.4.1).
+Place `AL_IMGUIModule.Il2Cpp.CoreCLR.Patcher.dll` in `BepInEx/patchers/`
+for its text fields and scroll views.
+
 ![Three performers in an AL MMD dance scene](docs/images/mmd-preview.png)
 
 Extract the release ZIP into the game folder. Put each song in its own folder under
