@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../src/SongCatalog.cs" Link="SongCatalog.cs" />
+    <Compile Include="../src/SongFiles.cs" Link="SongFiles.cs" />
+    <Compile Include="../src/LoadedSong.cs" Link="LoadedSong.cs" />
+    <Compile Include="../src/MotionData.cs" Link="MotionData.cs" />
+    <Compile Include="../src/MmdModelReference.cs" Link="MmdModelReference.cs" />
+    <Compile Include="../src/PreparedGaze.cs" Link="PreparedGaze.cs" />
+    <Compile Include="../src/MediaFoundationAudio.cs" Link="MediaFoundationAudio.cs" />
+    <Compile Include="../src/VorbisAudio.cs" Link="VorbisAudio.cs" />
+    <None Include="../src/Vorbis/*" Link="Vorbis/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
