@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings><NuGetAudit>false</NuGetAudit></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../src/MmdModelReference.cs" Link="MmdModelReference.cs" />
+    <Compile Include="../src/MotionData.cs" Link="MotionData.cs" />
+    <Compile Include="../src/LoadedSong.cs" Link="LoadedSong.cs" />
+    <Compile Include="../src/SongFiles.cs" Link="SongFiles.cs" />
+  </ItemGroup>
+</Project>
