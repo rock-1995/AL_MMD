@@ -1,0 +1,7 @@
+# Replace these placeholders with your own paths. No asset files are copied.
+motion = SinglePerformer/motion.vmd | 30FPS
+camera = SinglePerformer/camera.vmd | 30FPS
+music = SinglePerformer/music.wav
+# model = E:\Models\source.pmx
+# Or specify the source model's neck-root rest height directly:
+# model = 16.364059448242188
