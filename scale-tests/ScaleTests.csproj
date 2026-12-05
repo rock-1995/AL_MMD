@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings><NuGetAudit>false</NuGetAudit></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../src/MotionData.cs" Link="MotionData.cs" />
+    <Compile Include="../src/ScaleLeastSquares.cs" Link="ScaleLeastSquares.cs" />
+    <Compile Include="../src/MotionScaleGeometry.cs" Link="MotionScaleGeometry.cs" />
+    <Compile Include="../src/MotionScaleCalibration.cs" Link="MotionScaleCalibration.cs" />
+    <Compile Include="../src/ScaleContactCalibration.cs" Link="ScaleContactCalibration.cs" />
+    <Compile Include="../src/PreparedDanceCamera.cs" Link="PreparedDanceCamera.cs" />
+    <Compile Include="../src/ShoulderPivotGeometry.cs" Link="ShoulderPivotGeometry.cs" />
+    <None Include="fixtures/*.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
