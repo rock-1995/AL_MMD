@@ -26,6 +26,8 @@ public sealed partial class DanceRig
     private NativeBodyCorrection bodyCorrection;
     public float UnitScale { get; private set; } = 0.08f;
     public float CameraScale { get; private set; } = 0.08f;
+    public float CameraHeightOffset { get; private set; }
+    private readonly float? sourceTorsoHeight;
     public int BoundBoneCount { get; private set; }
     public int RestPoseBoneCount { get; private set; }
     public Transform Root => root;
@@ -37,6 +39,7 @@ public sealed partial class DanceRig
         public string Name = "";
         public int Parent = -1, RotationSource = -1;
         public Transform Target;
+        public bool WritePosition;
         public BoneTrack Track;
         public Vector3 RestPosition, Offset, Position;
         public Quaternion RestRotation, Rotation;
@@ -67,8 +70,8 @@ public sealed partial class DanceRig
         public SavedBehaviour(Behaviour component) { Component = component; Enabled = component.enabled; }
     }
 
-    public DanceRig(Human human, VmdMotion motion, VmdMotion facial = null, VmdMotion lips = null)
-    { this.human = human; this.motion = motion; this.facial = facial; this.lips = lips; }
+    public DanceRig(Human human, VmdMotion motion, VmdMotion facial = null, VmdMotion lips = null, float? sourceTorsoHeight = null)
+    { this.human = human; this.motion = motion; this.facial = facial; this.lips = lips; this.sourceTorsoHeight = sourceTorsoHeight; }
 
     public void Prepare()
     {
@@ -111,16 +114,19 @@ public sealed partial class DanceRig
             // AL clips animate helper position, rotation and scale. Restore all
             // three before building the dance hierarchy from the native rest.
             bodyCorrection.ResetReferencePose();
-            // Keep motion retargeting tied to the unlifted body. The camera
-            // separately frames the complete footwear-adjusted height below.
-            UnitScale = RootPoint(Require("cf_j_head")).y / 18f;
-            if (UnitScale <= 0.001f || float.IsNaN(UnitScale))
-                throw new InvalidOperationException("Could not calculate the MMD scale from the character's rest pose.");
+            // A supplied model uses neck-root height on both skeletons. Without
+            // a model, retain the established AL head / 18 conversion.
+            float unliftedReference = ScaleReferenceHeight();
             danceHeels = new DanceHeels();
             danceHeels.Bake(human, bones);
-            // All camera lengths share one scale measured once in this rest pose.
+            float shoeLift = ScaleReferenceHeight() - unliftedReference;
+            UnitScale = MmdModelReference.Scale(unliftedReference, sourceTorsoHeight, shoeLift);
+            if (!float.IsFinite(UnitScale) || UnitScale <= 0)
+                throw new InvalidOperationException("Could not calculate the MMD scale from the character's rest pose.");
             PrepareCameraScale();
+            Plugin.Logger.LogInfo(FormattableString.Invariant($"MMD scale {(sourceTorsoHeight.HasValue ? "model-neck" : "legacy-head-18")}: ALReferenceY={unliftedReference + shoeLift:R}; sourceReferenceY={sourceTorsoHeight ?? MmdModelReference.LegacyHeadHeight:R}; scale={UnitScale:R}; shoeLift={shoeLift:R}"));
             BuildHierarchy();
+            CalibrateShoulderPivots();
             CalibrateArmReferencePose();
             BoundBoneCount = 0;
             foreach (var n in nodes) if (n.Target) BoundBoneCount++;
@@ -256,9 +262,9 @@ public sealed partial class DanceRig
             if (!n.Target) continue;
             n.Target.rotation = stageRotation * SampleWorld(i);
             // AL already has separate waist01/spine01 branches below hips.
-            // Move only their common root; never stretch the torso to emulate
-            // an independent MMD upper-body pivot in world space.
-            if (i == pelvisNode)
+            // Move their common root, plus the two upper-arm roots following
+            // the measured virtual shoulder pivots.
+            if (i == pelvisNode || n.WritePosition)
                 n.Target.position = stagePosition + stageRotation * n.Position;
         }
         foreach (var transfer in axialTransfers) transfer.Apply(frame);

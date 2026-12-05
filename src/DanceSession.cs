@@ -24,6 +24,8 @@ internal sealed partial class DanceSession : IDisposable
     private readonly SongMenu menu = new();
     private DanceRig rig;
     private DancePointPicker picker;
+    private DanceStage danceStage;
+    private StageFootprint stageFootprint;
     private readonly RestoreScope conversation = new(), stage = new(), songChoiceInput = new();
     private Heroine heroine;
     private Human human;
@@ -50,12 +52,12 @@ internal sealed partial class DanceSession : IDisposable
     private void LoadSong(SongCatalog.Song selection)
     {
         songName = selection.Name;
-        string directory = selection.Directory;
+        string source = selection.SourcePath;
         // A cancelled selection drops this task. Return errors as data so an abandoned
         // disk read cannot leave an unobserved task exception or install the old song.
         loading = Task.Run<(LoadedSong Song, Exception Error)>(() =>
         {
-            try { return (LoadedSong.Read(directory), null); }
+            try { return (LoadedSong.Read(source), null); }
             catch (Exception ex) { return (null, ex); }
         });
     }
@@ -80,6 +82,7 @@ internal sealed partial class DanceSession : IDisposable
     {
         try
         {
+            danceStage?.Enforce();
             if (phase == Phase.Restoring)
             {
                 crowd.RestoreNext();
@@ -212,7 +215,9 @@ internal sealed partial class DanceSession : IDisposable
         Plugin.Songs.Clear();
         songChoiceInput.Restore();
         phase = Phase.Selecting;
-        picker = new DancePointPicker();
+        var map = Manager.MapManager._instance;
+        danceStage = new DanceStage(map.MapID, map.ObjMapRoot.transform);
+        picker = new DancePointPicker(danceStage);
         picker.Begin();
         Plugin.Logger.LogInfo(songName + ": click a surface, then its bed marker; D with no marker opens native positions.");
     }
@@ -234,13 +239,16 @@ internal sealed partial class DanceSession : IDisposable
     {
         if (human == null || !human.Transform || !command || !command._isOpen || command.Target?.Pointer != heroine?.Pointer) { Stop("target left"); return; }
         phase = Phase.Preparing;
+        stageFootprint = new StageFootprint();
         BeginPerformers();
+        danceStage?.BeginPreprocessing();
         began = Time.realtimeSinceStartup;
         Plugin.Logger.LogInfo($"{songName}: preprocessing {roster.Count} dancers from {song.Parts.Length} motion parts.");
     }
 
     private void PlayPreparedDance()
     {
+        danceStage?.FitToDance(stageFootprint.HalfSize);
         menu.Dispose();
         Plugin.Logger.LogInfo($"{songName}: dance preprocessing finished in {Time.realtimeSinceStartup - began:F2}s.");
         var cameraManager = SingletonInitializer<ActionMapCameraManager>._instance;
@@ -339,6 +347,8 @@ internal sealed partial class DanceSession : IDisposable
 
     public void BeforeRender()
     {
+        try { danceStage?.Enforce(); }
+        catch (Exception ex) { Plugin.LogError("Map obstacle visibility", ex); Stop("map visibility error"); return; }
         if (Selecting)
         {
             try { picker?.BeforeRender(); }
@@ -368,7 +378,7 @@ internal sealed partial class DanceSession : IDisposable
         if (useFreeCamera) return;
         long start = Stopwatch.GetTimestamp();
         if (preparedCamera != null) camera.Apply(preparedCamera.Sample(seconds * 30f));
-        else camera.Apply(song.Camera.Camera.Sample(seconds * 30f), stagePosition, stageRotation, rig.CameraScale);
+        else camera.Apply(song.Camera.Camera.Sample(seconds * 30f), stagePosition + stageRotation * (Vector3.up * rig.CameraHeightOffset), stageRotation, rig.CameraScale);
         workTicks += Stopwatch.GetTimestamp() - start;
     }
 
@@ -412,6 +422,8 @@ internal sealed partial class DanceSession : IDisposable
         ReleasePerformers();
         camera.Restore();
         lighting.Restore();
+        try { danceStage?.Dispose(); } catch (Exception ex) { Plugin.LogError("Restore dance stage", ex); }
+        danceStage = null; stageFootprint = null;
         songChoiceInput.Restore();
         if (crowd.PendingCount == 0) FinishStop();
     }

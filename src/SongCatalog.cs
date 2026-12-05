@@ -6,11 +6,11 @@ internal sealed class SongCatalog
 {
     internal sealed class Song
     {
-        public readonly string Name, Directory, Number;
-        public Song(string directory)
+        public readonly string Name, SourcePath, Number;
+        public Song(string path, bool textFile = false)
         {
-            Directory = directory;
-            string folder = Path.GetFileName(directory);
+            SourcePath = path;
+            string folder = textFile ? Path.GetFileNameWithoutExtension(path) : Path.GetFileName(path);
             Number = folder.Substring(0, 2);
             Name = folder.Substring(3);
         }
@@ -32,10 +32,10 @@ internal sealed class SongCatalog
     public SongCatalog(ConfigFile config, string pluginDirectory)
     {
         root = config.Bind("Library", "Directory", Path.Combine(pluginDirectory, "Songs"),
-            "Song library. Use NN_SongName folders, e.g. 01_Girls. Refreshed whenever the song menu opens.");
+            "Song library. Use NN_SongName folders or .txt path lists, e.g. 01_Girls or 01_Girls.txt. NN-SongName also works. Refreshed whenever the song menu opens.");
     }
 
-    internal static bool IsSongFolder(string name) => name.Length > 3 && name[2] == '_' &&
+    internal static bool IsSongFolder(string name) => name.Length > 3 && (name[2] == '_' || name[2] == '-') &&
         name[0] >= '0' && name[0] <= '9' && name[1] >= '0' && name[1] <= '9' &&
         !string.IsNullOrWhiteSpace(name.Substring(3));
 
@@ -44,7 +44,13 @@ internal sealed class SongCatalog
         songs = System.IO.Directory.Exists(root.Value)
             ? System.IO.Directory.EnumerateDirectories(root.Value)
                 .Where(p => IsSongFolder(Path.GetFileName(p)))
-                .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase).Select(p => new Song(p)).ToArray()
+                .Select(p => new Song(p))
+                .Concat(System.IO.Directory.EnumerateFiles(root.Value)
+                    .Where(p => Path.GetExtension(p).Equals(".txt", StringComparison.OrdinalIgnoreCase) &&
+                        IsSongFolder(Path.GetFileNameWithoutExtension(p)))
+                    .Select(p => new Song(p, textFile: true)))
+                .OrderBy(s => s.Number, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToArray()
             : Array.Empty<Song>();
         page = 0;
         pageSize = MaximumPageSize = DanceSettings.SongsPerPage.Value;

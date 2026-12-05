@@ -15,6 +15,9 @@ public sealed partial class DanceRig
     private CancellationTokenSource preparationCancel;
     private Task<PreparedTwists> preparationTask;
     private int sampleIndex, sampleCount;
+    private StageFootprint stageFootprint;
+    private NV stageOffset;
+    internal void MeasureStage(StageFootprint footprint, NV offset) { stageFootprint = footprint; stageOffset = offset; }
     public bool PreprocessingComplete { get; private set; }
     public float PreprocessingProgress => PreprocessingComplete ? 1f : .95f * sampleIndex / Math.Max(1, sampleCount);
 
@@ -119,6 +122,10 @@ public sealed partial class DanceRig
         {
             float frame = sampleIndex * PreparedTwists.FrameStep;
             SampleMotion(frame);
+            if (stageFootprint != null)
+            {
+                MeasureFoot(left.Ankle); MeasureFoot(left.Toe); MeasureFoot(right.Ankle); MeasureFoot(right.Toe);
+            }
             CaptureLeg(left, frame);
             CaptureLeg(right, frame);
             foreach (var binding in sampleBindings)
@@ -148,6 +155,11 @@ public sealed partial class DanceRig
     }
 
     public bool OwnsFace(ILLGAMES.Unity.FaceBlendShape face) => danceFace?.Owns(face) == true;
+    private void MeasureFoot(int index)
+    {
+        var p = nodes[index].Position;
+        stageFootprint.Include(new NV(p.x, p.y, p.z), stageOffset);
+    }
     public void ApplyFace(double seconds) => danceFace?.Apply((float)(seconds * 30.0));
     public string FaceSummary => danceFace?.Summary ?? "none";
     public string HeelsSummary => danceHeels?.Summary ?? "off";
@@ -159,5 +171,6 @@ public sealed partial class DanceRig
         sampleBindings.Clear(); PreprocessingComplete = false;
         if (left != null) left.Prepared = null;
         if (right != null) right.Prepared = null;
+        stageFootprint = null;
     }
 }

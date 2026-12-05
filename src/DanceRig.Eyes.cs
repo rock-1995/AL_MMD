@@ -49,7 +49,8 @@ public sealed partial class DanceRig
         float frame = (float)(seconds * 30);
         bool nativeLeft = mode == GazeMode.Camera || mode == GazeMode.Automatic && !gaze.UsesMmd(frame, true);
         bool nativeRight = mode == GazeMode.Camera || mode == GazeMode.Automatic && !gaze.UsesMmd(frame, false);
-        bool nativeApplied = (nativeLeft || nativeRight) && nativeEyes && camera && targetEyePattern >= 0;
+        bool nativeAvailable = nativeEyes && targetEyePattern >= 0;
+        bool nativeApplied = (nativeLeft || nativeRight) && nativeAvailable && camera;
         if (nativeApplied)
             nativeEyes.EyeUpdateCalc(camera.position, targetEyePattern, Time.deltaTime, eyeController.MicroSaccade, false);
         foreach (var binding in eyeBindings)
@@ -61,6 +62,25 @@ public sealed partial class DanceRig
             if (!useNative && binding.Individual != null) q *= ConvertRotation(binding.Individual.Sample(frame).Rotation);
             Quaternion basis = Quaternion.Inverse(binding.Eye.parent.rotation) * binding.Head.rotation;
             binding.Eye.localRotation = basis * q * Quaternion.Inverse(basis) * binding.NativeRest;
+            if (nativeAvailable)
+            {
+                // AL draws the pupils from EyeLookCalc's angle rates, not just
+                // the EyeTarget transforms. Replace the last camera angles with
+                // this eye's authored direction, including neutral VMD frames.
+                Vector3 look = q * Vector3.forward;
+                nativeEyes.SetAngleHV(binding.Left ? 0 : 1,
+                    Mathf.Atan2(look.x, look.z) * Mathf.Rad2Deg,
+                    -Mathf.Atan2(look.y, Mathf.Sqrt(look.x * look.x + look.z * look.z)) * Mathf.Rad2Deg);
+            }
+        }
+        if (nativeAvailable)
+        {
+            nativeEyes._nowPtnNo = targetEyePattern;
+            nativeEyes.AngleCalc();
+            // ApplyGaze runs before rendering, after the material's normal
+            // Update. Publish the new angles in this same frame.
+            foreach (var material in human.Face.eyeLookMatCtrl)
+                if (material) material.Update();
         }
     }
     private void RestoreEyes()

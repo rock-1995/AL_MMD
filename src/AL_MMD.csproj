@@ -2,7 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net6.0</TargetFramework>
     <AssemblyName>AL_MMD</AssemblyName>
-    <Version>0.4.13</Version>
+    <Version>0.4.24</Version>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>
@@ -15,6 +15,10 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="NativeResponse.bin" LogicalName="ALMMD.NativeResponse.bin" />
+    <EmbeddedResource Include="StageSurfaces.bin" LogicalName="ALMMD.StageSurfaces.bin" />
+    <EmbeddedResource Include="StageWood.unity3d" LogicalName="ALMMD.StageWood.unity3d" />
+    <EmbeddedResource Include="StageStone.unity3d" LogicalName="ALMMD.StageStone.unity3d" />
+    <EmbeddedResource Include="StageLantern.unity3d" LogicalName="ALMMD.StageLantern.unity3d" />
     <None Update="AL_MMD.NativeClothes.unity3d" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Vorbis\*" CopyToOutputDirectory="PreserveNewest" />
     <Reference Include="$(InteropDir)\*.dll"><Private>false</Private></Reference>

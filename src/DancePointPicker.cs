@@ -32,6 +32,10 @@ internal sealed class DancePointPicker : IDisposable
     private readonly PlacementPreview preview = new();
     private readonly FacingPanel facingPanel = new();
     private readonly PlacementClothes clothes = new();
+    private readonly StagePanel stagePanel = new();
+    private readonly DanceStage danceStage;
+    private Vector3 surfacePosition;
+    public DancePointPicker(DanceStage stage) { danceStage = stage; }
     public bool Facing { get; private set; }
     private Quaternion candidateRotation;
     public bool Completed { get; private set; }
@@ -76,6 +80,7 @@ internal sealed class DancePointPicker : IDisposable
         CaptureCamera();
         CreateHint();
         clothes.Create(overlay.transform, Plugin.Session.Center, instructions.font);
+        stagePanel.Create(overlay.transform, instructions.font, danceStage.Options, StageOptionsChanged, clothes);
         Plugin.Logger.LogInfo($"Surface-first position picker: map={mapId}, points={points.Count}, asset={info.Asset}");
     }
 
@@ -216,6 +221,7 @@ internal sealed class DancePointPicker : IDisposable
         if (hasCandidate)
         {
             hasCandidate = false; candidate.Active = false;
+            danceStage.ClearPlacement();
         }
         else
         {
@@ -227,11 +233,13 @@ internal sealed class DancePointPicker : IDisposable
 
     private void SetCandidate(Vector3 position)
     {
-        candidatePosition = position;
+        surfacePosition = position;
         candidateRotation = Quaternion.Euler(0, camera.transform.eulerAngles.y + 180, 0);
+        danceStage.Place(surfacePosition, candidateRotation);
+        candidatePosition = danceStage.TopPosition;
         // These native marker prefabs use their own transform as the placement anchor.
         candidate.Active = false;
-        candidate.transform.SetPositionAndRotation(position + candidateRotation * markerOffset, candidateRotation * markerRotation); // Clear world-space particles before moving the effect.
+        candidate.transform.SetPositionAndRotation(candidatePosition + candidateRotation * markerOffset, candidateRotation * markerRotation); // Clear world-space particles before moving the effect.
         candidate.Active = true;
         hasCandidate = true; Physics.SyncTransforms(); UpdateHint();
         Plugin.Logger.LogInfo($"Surface candidate: {position.ToString("F3")}");
@@ -257,7 +265,7 @@ internal sealed class DancePointPicker : IDisposable
             if (hasCandidate && candidate.Colider.Raycast(ray, out var markerHit, camera.farClipPlane) &&
                 (!hitSurface || markerHit.distance <= Vector3.Distance(ray.origin, point)))
             {
-                EnterFacing(candidatePosition, candidateRotation);
+                EnterFacing(surfacePosition, candidateRotation);
             }
             else if (hitSurface) SetCandidate(point);
             return;
@@ -276,7 +284,8 @@ internal sealed class DancePointPicker : IDisposable
 
     private void EnterFacing(Vector3 position, Quaternion rotation)
     {
-        Position = position; Rotation = Quaternion.Euler(0, rotation.eulerAngles.y, 0);
+        surfacePosition = position; Rotation = Quaternion.Euler(0, rotation.eulerAngles.y, 0);
+        danceStage.Place(surfacePosition, Rotation); Position = danceStage.TopPosition;
         placementBaseY = position.y;
         pointCtrl.HideAll(); candidate.Active = false; hasCandidate = false;
         surfaces.Dispose();
@@ -291,14 +300,33 @@ internal sealed class DancePointPicker : IDisposable
     {
         if (!Facing || disposed || Completed) return;
         Rotation = Quaternion.Euler(0, angle, 0);
+        danceStage.Place(surfacePosition, Rotation); Position = danceStage.TopPosition;
         preview.SetPlacement(Position, Rotation);
     }
 
     private void SetHeight(float offset)
     {
         if (!Facing || disposed || Completed) return;
-        Position = new Vector3(Position.x, placementBaseY + offset, Position.z);
+        surfacePosition = new Vector3(surfacePosition.x, placementBaseY + offset, surfacePosition.z);
+        danceStage.Place(surfacePosition, Rotation); Position = danceStage.TopPosition;
         preview.SetPlacement(Position, Rotation);
+    }
+
+    private void StageOptionsChanged()
+    {
+        danceStage.OptionsChanged();
+        if (Facing)
+        {
+            Position = danceStage.TopPosition; preview.SetPlacement(Position, Rotation);
+        }
+        else if (hasCandidate)
+        {
+            candidatePosition = danceStage.TopPosition;
+            candidate.Active = false;
+            candidate.transform.SetPositionAndRotation(candidatePosition + candidateRotation * markerOffset, candidateRotation * markerRotation);
+            candidate.Active = true;
+        }
+        Physics.SyncTransforms();
     }
 
     private void Cancel()
@@ -318,6 +346,7 @@ internal sealed class DancePointPicker : IDisposable
         if (disposed) return;
         disposed = true;
         facingPanel.Dispose();
+        stagePanel.Dispose();
         clothes.Dispose();
         preview.Dispose();
         if (overlay) { overlay.SetActive(false); UnityEngine.Object.Destroy(overlay); }

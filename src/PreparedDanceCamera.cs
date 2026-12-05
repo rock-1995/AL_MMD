@@ -17,12 +17,12 @@ internal sealed class PreparedDanceCamera
     private CameraSubjectWeights weights;
     private int next;
 
-    public PreparedDanceCamera(CameraTrack track, VmdMotion[] motions, float[] scales, Vector3 origin, Quaternion stageRotation)
+    public PreparedDanceCamera(CameraTrack track, VmdMotion[] motions, float[] scales, Vector3 origin, Quaternion stageRotation, float[] heights = null)
     {
         this.track = track;
         this.origin = origin;
         stageBasis = stageRotation * new Quaternion(0, 1, 0, 0);
-        weights = new CameraSubjectWeights(motions, scales);
+        weights = new CameraSubjectWeights(motions, scales, heights);
         // Subdivide source frames so authored cuts stay exact on the roughly 240 Hz cache.
         samplesPerSourceFrame = Math.Max(1, checked((int)Math.Round(8.0 / track.SourceFramesPerFrame)));
         poses = new PreparedCameraPose[checked((int)track.LastFrame * samplesPerSourceFrame + 1)];
@@ -58,8 +58,9 @@ internal sealed class PreparedDanceCamera
         var forward = Vector3.Transform(Vector3.UnitZ, raw);
         var position = pose.Position + pose.Distance * forward;
         float timelineFrame = (float)(sourceFrame / track.SourceFramesPerFrame);
-        float scale = weights.ScaleAt(timelineFrame, pose, position, forward);
-        return new(origin + Vector3.Transform(position * scale, stageBasis),
+        var blend = weights.At(timelineFrame, pose, position, forward);
+        float scale = blend.Scale;
+        return new(origin + Vector3.Transform(position * scale + Vector3.UnitY * blend.Height, stageBasis),
             stageBasis * raw, pose.FieldOfView, pose.Perspective,
             MathF.Abs(pose.Distance * scale) * MathF.Tan(pose.FieldOfView * (MathF.PI / 360)));
     }
@@ -90,17 +91,23 @@ internal sealed class CameraSubjectWeights
     private readonly BoneTrack[][] bones;
     private readonly Vector3[,] points;
     private readonly float[] scales;
+    private readonly float[] heights;
 
-    public CameraSubjectWeights(VmdMotion[] motions, float[] scales)
+    public CameraSubjectWeights(VmdMotion[] motions, float[] scales, float[] heights = null)
     {
         this.scales = scales;
+        this.heights = heights ?? new float[scales.Length];
         bones = motions.Select(m => Skeleton.Select(b => m.Bones.GetValueOrDefault(b.Name)).ToArray()).ToArray();
         points = new Vector3[motions.Length, 3];
     }
 
     public float ScaleAt(float frame, CameraPose pose, Vector3 camera, Vector3 forward)
+        => At(frame, pose, camera, forward).Scale;
+
+    public (float Scale, float Height) At(float frame, CameraPose pose, Vector3 camera, Vector3 forward)
     {
         double direction = 0, scaledDirection = 0, pivot = 0, scaledPivot = 0, mean = 0;
+        double heightDirection = 0, heightPivot = 0, heightMean = 0;
         double forwardConfidence = 0;
         double spread = pose.FieldOfView * (Math.PI / 720);
         double front = Math.Max(0, -pose.Distance);
@@ -109,6 +116,7 @@ internal sealed class CameraSubjectWeights
         {
             SampleBody(i, frame);
             mean += scales[i];
+            heightMean += heights[i];
             for (int k = 0; k < 3; k++)
             {
                 var point = points[i, k];
@@ -127,11 +135,13 @@ internal sealed class CameraSubjectWeights
                     double score = visibility * Radius * Radius / (range * range * heavy * heavy);
                     direction += score;
                     scaledDirection += score * scales[i];
+                    heightDirection += score * heights[i];
                 }
                 if (front == 0) continue;
                 double focus = Math.Exp(-0.5 * Vector3.DistanceSquared(pose.Position, point) / (Width * Width));
                 pivot += focus;
                 scaledPivot += focus * scales[i];
+                heightPivot += focus * heights[i];
                 if (k > 0)
                     proximity = Math.Min(proximity, SegmentDistanceSquared(pose.Position, points[i, k - 1], point));
                 for (int j = 0; j < i; j++)
@@ -142,9 +152,12 @@ internal sealed class CameraSubjectWeights
         // Each body contributes three points, so the common 1/3 cancels.
         double neutral = mean / scales.Length;
         double fromDirection = direction > 0 ? neutral + forwardConfidence * (scaledDirection / direction - neutral) : neutral;
-        if (pivot == 0) return (float)fromDirection;
+        double neutralHeight = heightMean / scales.Length;
+        double fromHeight = direction > 0 ? neutralHeight + forwardConfidence * (heightDirection / direction - neutralHeight) : neutralHeight;
+        if (pivot == 0) return ((float)fromDirection, (float)fromHeight);
         double alpha = front * front / (front * front + Width * Width) * Math.Exp(-0.5 * proximity / (Width * Width));
-        return (float)(alpha * (scaledPivot / pivot) + (1 - alpha) * fromDirection);
+        return ((float)(alpha * (scaledPivot / pivot) + (1 - alpha) * fromDirection),
+            (float)(alpha * (heightPivot / pivot) + (1 - alpha) * fromHeight));
     }
 
     private void SampleBody(int slot, float frame)

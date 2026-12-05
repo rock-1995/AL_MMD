@@ -12,7 +12,7 @@ namespace ALMMD;
 
 // Clone only the native right-top UI, never the HScene GameObject. Native menu
 // controllers receive a minimal actor view and retain their own list/state UI.
-internal sealed class PlacementClothes : IDisposable
+internal sealed partial class PlacementClothes : IDisposable
 {
     private GameObject root;
     // Keep these assets only while a placement menu owns them. Unity destroys
@@ -23,7 +23,8 @@ internal sealed class PlacementClothes : IDisposable
     private bool ownsAssets;
     private Transform originalRoot;
     private Human human;
-    private DanceRoster roster;
+    private DanceRoster.Choice[] participants, singleTarget;
+    private DanceRoster.Choice current;
     private bool[] accessoryStates;
     private HActor actor;
     private ClothesSetting source;
@@ -32,15 +33,27 @@ internal sealed class PlacementClothes : IDisposable
     private SelectAccessoryState accessories;
     private SelectCoodinateCard cards;
     private Texture cardPreview;
-    private int open = -1, originalCoordinate;
-    private bool statesInitialized, accessoriesInitialized, cardsInitialized, refreshAfterReload;
-    public bool Reloading => roster != null ? roster.Reloading : human != null && human.IsReloading;
-    private IEnumerable<Human> Targets => roster != null ? roster.UniqueSources().Select(c => c.Human) : new[] { human };
+    private int open = -1;
+    private bool statesInitialized, accessoriesInitialized, cardsInitialized, refreshAfterReload, updatingActor;
+    public bool ApplyToAll { get; set; }
+    public bool Reloading
+    {
+        get
+        {
+            if (participants != null)
+                foreach (var choice in participants)
+                    if (choice.Human.IsReloading) return true;
+            return false;
+        }
+    }
+    private DanceRoster.Choice[] Targets => ApplyToAll ? participants : singleTarget;
 
     public void Create(Transform parent, DanceRoster.Choice selected, TMP_FontAsset font)
     {
-        human = selected.Human; originalCoordinate = human.FileStatus.coordinateType;
-        roster = Plugin.Session.Roster;
+        human = selected.Human; current = selected;
+        participants = Plugin.Session.Roster.UniqueSources().ToArray();
+        if (participants.Length == 0) participants = new[] { selected };
+        singleTarget = new[] { selected };
         accessoryStates = human.FileStatus.showAccessory.ToArray();
         if (!cachedBundle)
         {
@@ -63,11 +76,9 @@ internal sealed class PlacementClothes : IDisposable
         foreach (var text in root.GetComponentsInChildren<TMP_Text>(true)) text.font = font ? font : TMP_Settings.defaultFontAsset;
         container = Map(source._canvasGroup); container.gameObject.SetActive(true);
         foreach (var row in source._toggleCharas) Map(row._objectRoot).SetActive(false);
-        Map(source._txtCharaSelect).text = human.Name;
-        System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(HActor).TypeHandle);
-        actor = new HActor(IL2CPP.il2cpp_object_new(Il2CppClassPointerStore<HActor>.NativeClassPtr)) {
-            Human = human, Data = human.Data, Sex = human.Sex, Index = 0, Actor = selected.Actor
-        };
+        Map(source._txtCharaSelect).text = selected.Name;
+        Map(source._imageCharaSelect).sprite = source._spritesCharaSelect[human.Sex];
+        actor = CreateActor(selected);
         clothes = new SelectClothesState { _canvasGroup = Map(source._selectClothesState._canvasGroup),
             _buttonAllChange = Clone(source._selectClothesState._buttonAllChange),
             _buttons = new Il2CppReferenceArray<Option.Selected>(source._selectClothesState._buttons.Select(Clone).ToArray()) };
@@ -82,6 +93,8 @@ internal sealed class PlacementClothes : IDisposable
             _emptyNode = Map(card._emptyNode), _cardImage = Map(card._cardImage), _cardImageDef = card._cardImageDef,
             _togglesParts = new Il2CppReferenceArray<Toggle>(card._togglesParts.Select(Map).ToArray()),
             _decide = Map(card._decide), _beforeCoode = Map(card._beforeCoode) };
+        CreatePartToggles();
+        CreateCharacterButtons(font);
         Bind(option._buttonClothes, 0); Bind(option._buttonAcses, 1); Bind(option._buttonClothCards, 2);
         Close();
         root.SetActive(true);
@@ -133,11 +146,18 @@ internal sealed class PlacementClothes : IDisposable
         var toggle = accessories._toggleAll._selectable.GetComponent<Toggle>();
         toggle.onValueChanged.RemoveAllListeners();
         toggle.onValueChanged.AddListener((UnityEngine.Events.UnityAction<bool>)(Action<bool>)(value => {
-            if (Reloading) return;
+            if (Reloading || updatingActor) return;
             try { SelectAccessoryState.__c.__9._Initialize_b__15_0(value, accessories); SyncAccessories(); }
             catch (Exception ex) { Plugin.LogError("Using the accessories menu", ex); }
         }));
-        accessories.SetActor(actor); accessoriesInitialized = true;
+        updatingActor = true;
+        try
+        {
+            accessories.SetActor(actor);
+            accessoryStates = human.FileStatus.showAccessory.ToArray();
+            accessoriesInitialized = true;
+        }
+        finally { updatingActor = false; }
     }
     private void EnsureCards()
     {
@@ -150,7 +170,7 @@ internal sealed class PlacementClothes : IDisposable
         foreach (var toggle in cards._togglesParts)
         {
             toggle.onValueChanged.RemoveAllListeners();
-            toggle.onValueChanged.AddListener((UnityEngine.Events.UnityAction<bool>)(Action<bool>)(_ => cards.InteractableDecide()));
+            toggle.onValueChanged.AddListener((UnityEngine.Events.UnityAction<bool>)(Action<bool>)(_ => UpdateCardApply()));
         }
         BindClick(cards._sortKind._button,
             () => SelectCoodinateCard.__c.__9._Initialize_b__29_3(default, cards));
@@ -164,7 +184,7 @@ internal sealed class PlacementClothes : IDisposable
         // via a per-frame scan. Register after the native UI callback.
         cards.Disposables.Add(R3.ObservableSubscribeExtensions.Subscribe<int>(cards._nowSelect,
             (Il2CppSystem.Action<int>)(Action<int>)(_ => UpdateCardPreview())));
-        cards.InteractableDecide();
+        UpdateCardApply();
         cardsInitialized = true;
     }
     private void UpdateCardPreview()
@@ -172,6 +192,13 @@ internal sealed class PlacementClothes : IDisposable
         var next = cards._cardImage.texture;
         if (cardPreview && cardPreview != next) UnityEngine.Object.Destroy(cardPreview);
         cardPreview = next != cards._cardImageDef ? next : null;
+        UpdateCardApply();
+    }
+    private void UpdateCardApply()
+    {
+        // The H menu checks exactly three toggles. Our five independent parts
+        // also need to work when only Outfit or Accessories is selected.
+        cards._decide.interactable = !string.IsNullOrEmpty(cards._filename) && cards._togglesParts.Any(t => t.isOn);
     }
     private void BindClick(Button button, Action action)
     {
@@ -207,12 +234,13 @@ internal sealed class PlacementClothes : IDisposable
         try
         {
             var flags = HumanDataCoordinate.LoadLimited.Flags.None;
-            if (cards._togglesParts[0].isOn) flags |= HumanDataCoordinate.LoadLimited.Flags.Hair | HumanDataCoordinate.LoadLimited.Flags.FaceMakeup | HumanDataCoordinate.LoadLimited.Flags.BodyMakeup;
-            if (cards._togglesParts[1].isOn) flags |= HumanDataCoordinate.LoadLimited.Flags.Clothes;
-            if (cards._togglesParts[2].isOn) flags |= HumanDataCoordinate.LoadLimited.Flags.Accessory;
+            for (int i = 0; i < PartFlags.Length; i++)
+                if (cards._togglesParts[i].isOn) flags |= PartFlags[i];
+            if (flags == HumanDataCoordinate.LoadLimited.Flags.None) return;
             if (!human.Coorde.Now.LoadFileLimited(cards._filename, new Il2CppSystem.Nullable<byte>(human.Sex), flags)) return;
-            foreach (var target in Targets)
+            foreach (var choice in Targets)
             {
+                var target = choice.Human;
                 if (target.Pointer == human.Pointer) continue;
                 HumanDataCoordinate.CopyLimited(false, target.Coorde.Now, human.Coorde.Now, flags);
                 target.ReloadCoordinate();
@@ -226,10 +254,8 @@ internal sealed class PlacementClothes : IDisposable
         if (Reloading) return;
         try
         {
-            if (roster != null)
-                foreach (var target in roster.UniqueSources())
-                    target.Human.Coorde.ChangeCoordinateTypeAndReload((HumanCoordinate.Define.CoordinateType)target.OriginalCoordinate, true);
-            else human.Coorde.ChangeCoordinateTypeAndReload((HumanCoordinate.Define.CoordinateType)originalCoordinate, true);
+            foreach (var target in Targets)
+                target.Human.Coorde.ChangeCoordinateTypeAndReload((HumanCoordinate.Define.CoordinateType)target.OriginalCoordinate, true);
             refreshAfterReload = true;
         }
         catch (Exception ex) { Plugin.LogError("Restoring the original outfit", ex); }
@@ -237,18 +263,29 @@ internal sealed class PlacementClothes : IDisposable
     public void Tick()
     {
         if (Reloading) return;
-        SyncAccessories(); // Native per-accessory rows own their callbacks.
-        if (!refreshAfterReload) return;
+        if (!refreshAfterReload)
+        {
+            if (open == 1) SyncAccessories(); // Native per-accessory rows own their callbacks.
+            return;
+        }
         refreshAfterReload = false;
-        SyncClothes();
-        if (statesInitialized) clothes.UpdateUI();
-        if (accessoriesInitialized) accessories.UpdateUI();
-        if (cardsInitialized) cards.UpdateUI();
+        updatingActor = true;
+        try
+        {
+            if (statesInitialized) clothes.UpdateUI();
+            if (accessoriesInitialized) accessories.UpdateUI();
+            if (cardsInitialized) { cards.UpdateUI(); UpdateCardApply(); }
+            accessoryStates = human.FileStatus.showAccessory.ToArray();
+        }
+        finally { updatingActor = false; }
     }
     private void SyncClothes()
     {
-        foreach (var target in Targets)
+        foreach (var choice in Targets)
+        {
+            var target = choice.Human;
             if (target.Pointer != human.Pointer) CopyClothesStates(human, target);
+        }
     }
     private void SyncAccessories()
     {
@@ -256,9 +293,12 @@ internal sealed class PlacementClothes : IDisposable
         for (int i = 0; i < states.Length; i++)
         {
             if (i < accessoryStates.Length && accessoryStates[i] == states[i]) continue;
-            foreach (var target in Targets)
+            foreach (var choice in Targets)
+            {
+                var target = choice.Human;
                 if (target.Pointer != human.Pointer && i < target.FileStatus.showAccessory.Length)
                     target.Acs.SetAccessoryState(i, states[i]);
+            }
         }
         if (accessoryStates.Length != states.Length) accessoryStates = new bool[states.Length];
         for (int i = 0; i < states.Length; i++) accessoryStates[i] = states[i];
@@ -305,7 +345,8 @@ internal sealed class PlacementClothes : IDisposable
         root = null; originalRoot = null; source = null; container = null;
         clothes = null; accessories = null; cards = null; actor = null; human = null;
         cardPreview = null;
-        roster = null; accessoryStates = null;
+        participants = singleTarget = null; current = null; accessoryStates = null;
+        characterButtons.Clear();
         if (ownsAssets)
         {
             ownsAssets = false;

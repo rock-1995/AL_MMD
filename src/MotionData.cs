@@ -185,9 +185,10 @@ public sealed class BoneTrack
         return normal.Y > 0f ? -normal : normal;
     }
 
-    public BonePose Sample(float frame)
+    public BonePose Sample(float frame) => SampleSourceFrame((float)(frame * sourceFramesPerFrame));
+
+    internal BonePose SampleSourceFrame(float frame)
     {
-        frame = (float)(frame * sourceFramesPerFrame);
         int i = FrameSearch.Lower(frames, frame);
         if (i < 0) return keys[0].Pose;
         if (i >= keys.Length - 1) return keys[^1].Pose;
@@ -250,9 +251,10 @@ public sealed class SwitchTrack
         var sorted = source.GroupBy(k => k.Frame).Select(g => g.Last()).OrderBy(k => k.Frame).ToArray();
         frames = sorted.Select(k => k.Frame).ToArray(); enabled = sorted.Select(k => k.Enabled).ToArray();
     }
-    public bool Sample(float frame)
+    public bool Sample(float frame) => SampleSourceFrame((float)(frame * sourceFramesPerFrame));
+
+    internal bool SampleSourceFrame(float frame)
     {
-        frame = (float)(frame * sourceFramesPerFrame);
         int i = FrameSearch.Lower(frames, frame);
         return i < 0 || enabled[i];
     }
@@ -320,6 +322,7 @@ public sealed class VmdMotion
 
     public double SourceFramesPerSecond { get; }
     public string ModelName { get; }
+    internal string ContentHash { get; private set; }
     public IReadOnlyDictionary<string, BoneTrack> Bones { get; }
     public IReadOnlyDictionary<string, MorphTrack> Morphs { get; }
     public IReadOnlyDictionary<string, SwitchTrack> Ik { get; }
@@ -360,12 +363,17 @@ public sealed class VmdMotion
         return Control("足")?.FindSwingReferenceDirection();
     }
 
-    public static VmdMotion Load(string path)
+    public static VmdMotion Load(string path) => Load(path, null, null);
+
+    internal static VmdMotion Load(string path, double? framesPerSecond, bool? fovMod)
     {
         var fileName = ParseFileName(path);
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         var sjis = Encoding.GetEncoding(932);
         using var stream = File.OpenRead(path);
+        using var contentHasher = System.Security.Cryptography.SHA256.Create();
+        string contentHash = Convert.ToHexString(contentHasher.ComputeHash(stream));
+        stream.Position = 0;
         using var r = new BinaryReader(stream, Encoding.UTF8, false);
         string signature = Encoding.ASCII.GetString(ReadBytes(r, 30)).TrimEnd('\0');
         if (!signature.StartsWith("Vocaloid Motion Data", StringComparison.Ordinal))
@@ -392,7 +400,7 @@ public sealed class VmdMotion
         {
             uint frame = r.ReadUInt32(); float distance = r.ReadSingle(); Vector3 position = Vector(r), rotation = Vector(r);
             byte[] curve = ReadBytes(r, 24); uint fov = r.ReadUInt32(); bool perspective = r.ReadByte() == 0;
-            cameras.Add(new CameraKey(frame, new CameraPose(position, rotation, distance, fov, perspective), curve, fileName.FovMod));
+            cameras.Add(new CameraKey(frame, new CameraPose(position, rotation, distance, fov, perspective), curve, fovMod ?? fileName.FovMod));
         }
         n = OptionalCount(r, 28); Skip(r, n * 28L); // Light track is intentionally not used by this player.
         n = OptionalCount(r, 9); Skip(r, n * 9L); // Self shadow track.
@@ -402,13 +410,13 @@ public sealed class VmdMotion
             uint frame = r.ReadUInt32(); visible.Add((frame, r.ReadByte() != 0)); uint count = Count(r, 21);
             for (uint j = 0; j < count; j++) { string name = Name(r, 20, sjis); Add(ik, name, (frame, r.ReadByte() != 0)); }
         }
-        double fps = fileName.Fps;
+        double fps = framesPerSecond ?? fileName.Fps;
         double ratio = fps / FramesPerSecond;
         return new VmdMotion(model, fps,
             bones.ToDictionary(p => p.Key, p => new BoneTrack(p.Key, p.Value, ratio), StringComparer.Ordinal),
             morphs.ToDictionary(p => p.Key, p => new MorphTrack(p.Key, p.Value, ratio), StringComparer.Ordinal),
             ik.ToDictionary(p => p.Key, p => new SwitchTrack(p.Value, ratio), StringComparer.Ordinal),
-            new SwitchTrack(visible, ratio), new CameraTrack(cameras, ratio));
+            new SwitchTrack(visible, ratio), new CameraTrack(cameras, ratio)) { ContentHash = contentHash };
     }
     private static void Add<T>(Dictionary<string, List<T>> dict, string name, T value)
     { if (!dict.TryGetValue(name, out var list)) dict.Add(name, list = new List<T>()); list.Add(value); }

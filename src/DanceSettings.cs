@@ -11,9 +11,17 @@ internal static class DanceSettings
     internal static ConfigEntry<bool> FreeCamera;
     internal static ConfigEntry<int> SongsPerPage;
     internal static ConfigEntry<bool> UseMapLighting;
+    private static ConfigFile stageConfig;
+    private static readonly Dictionary<int, MapStageOptions> stages = new();
+    internal static MapStageOptions StageForMap(int id)
+    {
+        if (!stages.TryGetValue(id, out var value)) stages.Add(id, value = new MapStageOptions(stageConfig, id));
+        return value;
+    }
 
     internal static void Bind(ConfigFile config)
     {
+        stageConfig = config;
         SongsPerPage = config.Bind("Library", "SongsPerPage", 30,
             new ConfigDescription("Maximum songs per page. Buttons fit the screen and wrap long names. Applies when the song menu opens.",
                 new AcceptableValueRange<int>(1, 99)));

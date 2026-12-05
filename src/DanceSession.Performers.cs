@@ -34,11 +34,12 @@ internal sealed partial class DanceSession
             // The first group occupies the authored slots. Back-row groups repeat those motions.
             int count = CameraSubjectCount;
             var scales = performers.Take(count).Select(p => p.Rig.CameraScale).ToArray();
-            if (scales.All(scale => scale == scales[0])) return true;
+            var heights = performers.Take(count).Select(p => p.Rig.CameraHeightOffset).ToArray();
+            if (scales.All(scale => scale == scales[0]) && heights.All(height => height == heights[0])) return true;
             var motions = song.Parts.Take(count).Select(part => part.Motion).ToArray();
             preparedCamera = new PreparedDanceCamera(song.Camera.Camera, motions, scales,
                 new(stagePosition.x, stagePosition.y, stagePosition.z),
-                new(stageRotation.x, stageRotation.y, stageRotation.z, stageRotation.w));
+                new(stageRotation.x, stageRotation.y, stageRotation.z, stageRotation.w), heights);
         }
         return preparedCamera.Advance();
     }
@@ -140,11 +141,12 @@ internal sealed partial class DanceSession
             if (duplicate) PlacementClothes.CopyStates(source.Human, dancer.Human);
             int motionIndex = DanceFormation.MotionIndex(slot, song.Parts.Length);
             var part = song.Parts[motionIndex];
-            dancer.Rig = new DanceRig(dancer.Human, part.Motion, part.Face, part.Lips);
+            dancer.Rig = new DanceRig(dancer.Human, part.Motion, part.Face, part.Lips, part.SourceTorsoHeight);
             dancer.Rig.SetGaze(part.Gaze);
             if (slot == 0) rig = dancer.Rig;
             dancer.Rig.Prepare();
             var offset = DanceFormation.WorldOffset(slot, roster.Count, song.Parts.Length);
+            dancer.Rig.MeasureStage(stageFootprint, offset);
             Vector3 position = stagePosition + stageRotation * new Vector3(offset.X, offset.Y, offset.Z);
             if (!duplicate) source.Actor.Transform.SetPositionAndRotation(position, stageRotation);
             dancer.Human.Transform.SetPositionAndRotation(position, stageRotation);
