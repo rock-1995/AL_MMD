@@ -10,8 +10,22 @@ internal sealed partial class DanceSession
     {
         public Human Human;
         public DanceRig Rig;
+        public readonly StageHandProp HandProp = new();
         public bool Temporary;
         public int RigFrame = -1, LateFrame = -1;
+
+        public void Apply(double seconds)
+        {
+            Rig.Apply(seconds);
+            HandProp.ApplyGrip();
+        }
+
+        public void Restore()
+        {
+            // Release the grip before the rig restores the actor's pre-dance pose.
+            try { HandProp.Dispose(); }
+            finally { Rig?.Restore(); }
+        }
     }
     private readonly DanceRoster roster = new();
     private readonly List<Performer> performers = new();
@@ -150,8 +164,9 @@ internal sealed partial class DanceSession
             Vector3 position = stagePosition + stageRotation * new Vector3(offset.X, offset.Y, offset.Z);
             if (!duplicate) source.Actor.Transform.SetPositionAndRotation(position, stageRotation);
             dancer.Human.Transform.SetPositionAndRotation(position, stageRotation);
-            dancer.Rig.Apply(0);
+            dancer.Apply(0);
             physics.Capture(dancer.Human);
+            dancer.HandProp.Set(dancer.Human, danceStage.Options);
             Plugin.Logger.LogInfo($"Dancer {slot}: {source.Name}; motion={motionIndex}; group={slot / song.Parts.Length}; clone={duplicate}; offset={offset}; heels={dancer.Rig.HeelsSummary}");
             return false;
         }
@@ -170,7 +185,7 @@ internal sealed partial class DanceSession
     private void RestorePerformerRigs()
     {
         foreach (var dancer in performers)
-            try { dancer.Rig?.Restore(); } catch (Exception ex) { Plugin.LogError("Restore dancer rig", ex); }
+            try { dancer.Restore(); } catch (Exception ex) { Plugin.LogError("Restore dancer rig", ex); }
         rig = null;
     }
 

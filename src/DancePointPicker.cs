@@ -30,6 +30,7 @@ internal sealed class DancePointPicker : IDisposable
     private float placementBaseY;
     private Quaternion markerRotation;
     private readonly PlacementPreview preview = new();
+    private readonly StageHandProp previewProp = new();
     private readonly FacingPanel facingPanel = new();
     private readonly PlacementClothes clothes = new();
     private readonly StagePanel stagePanel = new();
@@ -80,6 +81,7 @@ internal sealed class DancePointPicker : IDisposable
         CaptureCamera();
         CreateHint();
         clothes.Create(overlay.transform, Plugin.Session.Center, instructions.font);
+        stagePanel.HandPropChanged += UpdatePreviewProp;
         stagePanel.Create(overlay.transform, instructions.font, danceStage.Options, StageOptionsChanged, clothes);
         Plugin.Logger.LogInfo($"Surface-first position picker: map={mapId}, points={points.Count}, asset={info.Asset}");
     }
@@ -292,6 +294,7 @@ internal sealed class DancePointPicker : IDisposable
         var center = Plugin.Session.Center;
         preview.Begin(center.Actor, center.Human, Position, Rotation);
         Facing = true;
+        UpdatePreviewProp();
         facingPanel.Create(overlay.transform, instructions.font, Rotation.eulerAngles.y, SetFacing, SetHeight);
         UpdateHint();
     }
@@ -310,6 +313,11 @@ internal sealed class DancePointPicker : IDisposable
         surfacePosition = new Vector3(surfacePosition.x, placementBaseY + offset, surfacePosition.z);
         danceStage.Place(surfacePosition, Rotation); Position = danceStage.TopPosition;
         preview.SetPlacement(Position, Rotation);
+    }
+
+    private void UpdatePreviewProp()
+    {
+        if (Facing) previewProp.Set(Plugin.Session.Center.Human, danceStage.Options);
     }
 
     private void StageOptionsChanged()
@@ -338,7 +346,11 @@ internal sealed class DancePointPicker : IDisposable
     {
         if (disposed || Completed) return;
         freeCamera.Apply();
-        if (Facing) preview.Apply();
+        if (Facing)
+        {
+            preview.Apply();
+            previewProp.ApplyGrip();
+        }
     }
 
     public void Dispose()
@@ -348,6 +360,7 @@ internal sealed class DancePointPicker : IDisposable
         facingPanel.Dispose();
         stagePanel.Dispose();
         clothes.Dispose();
+        previewProp.Dispose();
         preview.Dispose();
         if (overlay) { overlay.SetActive(false); UnityEngine.Object.Destroy(overlay); }
         surfaces.Dispose();

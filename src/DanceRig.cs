@@ -40,7 +40,7 @@ public sealed partial class DanceRig
         public int Parent = -1, RotationSource = -1;
         public Transform Target;
         public bool WritePosition;
-        public BoneTrack Track;
+        public BoneTrack Track, RotationOverride;
         public Vector3 RestPosition, Offset, Position;
         public Quaternion RestRotation, Rotation;
     }
@@ -207,6 +207,11 @@ public sealed partial class DanceRig
         int knee = Add(jp + "ひざ", hip, "cf_j_leg01_" + side);
         int ankle = Add(jp + "足首", knee, "cf_j_leg03_" + side);
         int toe = Add(jp + "つま先", ankle, "cf_j_toes_" + side);
+        // Semi-standard rigs articulate the forefoot with 足先EX while the
+        // regular toe often contains only its neutral IK effector key.
+        if (nodes[toe].Track?.HasRotationOffsets != true &&
+            motion.Bones.TryGetValue(jp + "足先EX", out var toeEx) && toeEx.HasRotationOffsets)
+            nodes[toe].RotationOverride = toeEx;
         Vector3 ankleRest = nodes[ankle].RestPosition;
         Vector3 ikParentRest = new Vector3(ankleRest.x, 0f, ankleRest.z);
         int ikParent = Add(jp + "足IK親", 0, null, ikParentRest);
@@ -287,6 +292,8 @@ public sealed partial class DanceRig
                 p += ConvertPosition(sample.Position) * UnitScale;
                 q = ConvertRotation(sample.Rotation);
             }
+            if (n.RotationOverride != null)
+                q = ConvertRotation(n.RotationOverride.Sample(frame).Rotation);
             if (n.Parent >= 0)
             {
                 Node parent = nodes[n.Parent];

@@ -338,7 +338,7 @@ internal sealed partial class DanceSession : IDisposable
                 rigFrame = Time.frameCount;
                 ++frames;
             }
-            dancer.Rig.Apply(seconds);
+            dancer.Apply(seconds);
             dancer.RigFrame = Time.frameCount;
         }
         catch (Exception ex) { Plugin.LogError("MMD rig", ex); Stop("rig error"); }

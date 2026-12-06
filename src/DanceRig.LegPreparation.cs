@@ -92,17 +92,20 @@ public sealed partial class DanceRig
         bool baked = toeEnabled && leg.SourceToeDirection.HasValue && upperFk.sqrMagnitude > 1e-10f &&
             lowerFk.sqrMagnitude > 1e-10f && fkReach.sqrMagnitude > 1e-10f;
         Quaternion carry = Quaternion.identity;
-        Vector3 normal = Vector3.zero;
+        Vector3 normal = ControllerKneePole(hip.Rotation, upperFk.normalized, direction).normalized;
         if (baked)
         {
             carry = AlignToReach(fkReach.normalized, direction, hip.Rotation);
-            normal = Vector3.ProjectOnPlane(carry * upperFk, direction);
+            Vector3 offset = Vector3.ProjectOnPlane(carry * upperFk, direction);
+            // The FK knee supplies its sideways offset. If the ankle target
+            // requires more bend, add the missing distance towards the front
+            // of the thigh. This keeps small off-axis motion at its authored
+            // size even while an almost straight knee crosses the reach line.
+            float forward = Vector3.Dot(offset, normal);
+            float missingSquared = Mathf.Max(0f, bend * bend - offset.sqrMagnitude);
+            Vector3 pole = offset + normal * (Mathf.Sqrt(forward * forward + missingSquared) - forward);
+            if (pole.sqrMagnitude > 1e-10f) normal = pole.normalized;
         }
-        // A straight FK leg has no bend plane. Its thigh still supplies the
-        // same pole used by the ordinary controller-driven solve.
-        if (!baked || normal.sqrMagnitude < 1e-10f)
-            normal = ControllerKneePole(hip.Rotation, upperFk.normalized, direction);
-        normal.Normalize();
         Vector3 kneeTarget = hip.Position + direction * along + normal * bend;
         Vector3 end = hip.Position + direction * reach;
         Vector3 hinge = Vector3.Cross(normal, direction);
@@ -132,7 +135,8 @@ public sealed partial class DanceRig
             if (toeEnabled) AimControllerFoot(leg, ankle, ik, restToe);
         }
         toe.Position = ankle.Position + ankle.Rotation * restToe;
-        Quaternion toeLocal = toe.Track != null ? ConvertRotation(toe.Track.Sample(frame).Rotation) : Quaternion.identity;
+        BoneTrack toeTrack = toe.RotationOverride ?? toe.Track;
+        Quaternion toeLocal = toeTrack != null ? ConvertRotation(toeTrack.Sample(frame).Rotation) : Quaternion.identity;
         toe.Rotation = ankle.Rotation * toeLocal;
     }
 

@@ -115,6 +115,8 @@ public sealed class BoneTrack
     public int Count => keys.Length;
     public uint LastFrame => frames[^1];
     internal bool HasPositionOffsets => Array.Exists(keys, k => k.Pose.Position != Vector3.Zero);
+    internal bool HasRotationOffsets => Array.Exists(keys, k => Authored(k.Pose.Rotation));
+    private static bool Authored(Quaternion q) => q.X * q.X + q.Y * q.Y + q.Z * q.Z > 1e-12f;
     internal BoneTrack(string name, IEnumerable<BoneKey> source, double sourceFramesPerFrame)
     {
         Name = name;
@@ -207,7 +209,6 @@ public sealed class BoneTrack
         frame = (float)(frame * sourceFramesPerFrame);
         int i = FrameSearch.Lower(frames, frame);
         if (i < 0) return false;
-        static bool Authored(Quaternion q) => q.X * q.X + q.Y * q.Y + q.Z * q.Z > 1e-12f;
         return Authored(keys[i].Pose.Rotation) ||
             i + 1 < keys.Length && Authored(keys[i + 1].Pose.Rotation);
     }

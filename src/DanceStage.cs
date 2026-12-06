@@ -11,6 +11,9 @@ internal sealed class MapStageOptions
 {
     public readonly ConfigEntry<StageMaterial> Material;
     public readonly ConfigEntry<StageShape> Shape;
+    public readonly ConfigEntry<HandPropKind> HandProp;
+    public readonly ConfigEntry<PropHand> HoldingHand;
+    public readonly ConfigEntry<bool> LockBottleGrip;
     public readonly ConfigEntry<bool> HideObstacles;
     public readonly ConfigEntry<bool>[] Lanterns;
     public MapStageOptions(ConfigFile config, int mapId)
@@ -18,6 +21,9 @@ internal sealed class MapStageOptions
         string section = $"Stage.Map{mapId:D2}";
         Material = config.Bind(section, "Material", StageMaterial.None, "Stage surface in this map.");
         Shape = config.Bind(section, "Shape", StageShape.Square, "Flat stage footprint in this map.");
+        HandProp = config.Bind(section, "HandProp", HandPropKind.None, "Item held by each dancer on this map.");
+        HoldingHand = config.Bind(section, "HoldingHand", PropHand.Right, "Hand used to hold the selected item.");
+        LockBottleGrip = config.Bind(section, "LockBottleGrip", false, "Use the native drinking pose for the fingers holding the bottle.");
         Lanterns = StageLanterns.Directions.Select(direction => config.Bind(section, "Lantern" + direction, false,
             "Place a floor lantern at this edge, relative to dancer facing. Also works with no stage.")).ToArray();
         if (MapObstacles.Supports(mapId)) HideObstacles = config.Bind(section, "HideObstacles", false, "Hide this map's dance obstacles and their shadows during selection and dancing.");
