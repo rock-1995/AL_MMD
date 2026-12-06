@@ -1,6 +1,3 @@
-# Paths are relative to this TXT, or may be absolute paths on another drive.
-motion = ../SinglePerformer/motion.vmd | 30FPS
-camera = ../SinglePerformer/camera.vmd | 30FPS
-music = ../SinglePerformer/music.wav
-# Optional known source neck-root rest height, instead of a PMX/PMD file:
-# model = 16.364059448242188
+# The plugin reads camera.vmd from this folder. These two roles use other files.
+motion = ../02_TwoPerformers/dancers/02/motion.vmd
+music = ../01_SinglePerformer/music.wav
