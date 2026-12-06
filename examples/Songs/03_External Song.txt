@@ -1,7 +1,8 @@
-# Replace these placeholders with your own paths. No asset files are copied.
-motion = SinglePerformer/motion.vmd | 30FPS
-camera = SinglePerformer/camera.vmd | 30FPS
-music = SinglePerformer/music.wav
+# This menu entry reuses the neighboring solo demo. Each path is relative to this TXT.
+# To use an external dance, replace the values with paths to your VMD and audio files.
+motion = 01_SinglePerformer/motion.vmd | 30FPS
+camera = 01_SinglePerformer/camera.vmd | 30FPS
+music = 01_SinglePerformer/music.wav
+# Optional reference model or known neck-root rest height
 # model = E:\Models\source.pmx
-# Or specify the source model's neck-root rest height directly:
 # model = 16.364059448242188
