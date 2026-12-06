@@ -6,7 +6,7 @@ namespace ALMMD;
 
 internal sealed partial class SongMenu : IDisposable
 {
-    private GUIStyle title, row, hint, option, numberInput;
+    private GUIStyle title, row, hint, option, offMapOption, numberInput;
     private Font font;
     private SongCatalog.Song pending;
     private readonly Dictionary<string, string> wrapped = new();
@@ -31,13 +31,19 @@ internal sealed partial class SongMenu : IDisposable
         row.active.background = skin.button.active.background;
         row.padding.left = row.padding.right = 16; row.padding.top = row.padding.bottom = 10;
         row.border.left = row.border.right = row.border.top = row.border.bottom = 4;
-        option = new GUIStyle { font = font, fontSize = 17, alignment = TextAnchor.MiddleCenter, wordWrap = false, richText = false };
-        option.normal.textColor = option.hover.textColor = option.active.textColor = Color.white;
-        option.normal.background = skin.button.normal.background;
-        option.hover.background = skin.button.hover.background;
-        option.active.background = skin.button.active.background;
-        option.padding.top = option.padding.bottom = 1;
-        option.padding.left = option.padding.right = 6;
+        GUIStyle OptionStyle(Color color)
+        {
+            var style = new GUIStyle { font = font, fontSize = 17, alignment = TextAnchor.MiddleCenter, wordWrap = false, richText = false };
+            style.normal.textColor = style.hover.textColor = style.active.textColor = style.focused.textColor = color;
+            style.normal.background = skin.button.normal.background;
+            style.hover.background = skin.button.hover.background;
+            style.active.background = skin.button.active.background;
+            style.padding.top = style.padding.bottom = 1;
+            style.padding.left = style.padding.right = 6;
+            return style;
+        }
+        option = OptionStyle(Color.white);
+        offMapOption = OptionStyle(new Color(1f, 0.42f, 0.42f));
         numberInput = new GUIStyle { font = font, fontSize = 17,
             alignment = TextAnchor.MiddleCenter, richText = false };
         numberInput.normal.textColor = numberInput.hover.textColor = numberInput.focused.textColor = Color.white;
@@ -140,18 +146,18 @@ internal sealed partial class SongMenu : IDisposable
             GUI.Label(new Rect(x + 16, 62 + nameHeight, width - 32, 26), "camera.vmd missing; using free camera.", hint);
     }
 
-    public void DrawRestore(int remaining)
+    public void DrawCharacterStatus(string heading, string detail)
     {
         Styles();
         float width = Mathf.Min(620, Screen.width - 32), x = (Screen.width - width) / 2;
         GUI.Box(new Rect(x, 24, width, 76), "");
-        GUI.Label(new Rect(x + 16, 30, width - 32, 30), "AL MMD: Restoring characters", title);
-        GUI.Label(new Rect(x + 16, 62, width - 32, 26), $"Please wait... {remaining} remaining", hint);
+        GUI.Label(new Rect(x + 16, 30, width - 32, 30), heading, title);
+        GUI.Label(new Rect(x + 16, 62, width - 32, 26), detail, hint);
     }
 
     public void Dispose()
     {
-        Reset(); title = row = hint = option = numberInput = null;
+        Reset(); title = row = hint = option = offMapOption = numberInput = null;
         roster = null;
         if (font) UnityEngine.Object.Destroy(font);
         font = null;

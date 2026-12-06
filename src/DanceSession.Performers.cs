@@ -66,6 +66,8 @@ internal sealed partial class DanceSession
         foreach (var source in sources)
         {
             var actor = source.Actor;
+            // A saved guest has a standalone Human and no map AI or grid.
+            if (actor == null) continue;
             bool enabled = actor.Enabled;
             var npc = actor.TryCast<Heroine>();
             var action = npc?._state;
@@ -145,7 +147,7 @@ internal sealed partial class DanceSession
             else dancer.Human = source.Human;
             performers.Add(dancer); // Own the clone before any subsequent operation can fail.
             performerByHuman.Add(dancer.Human.Pointer, dancer);
-            if (!duplicate)
+            if (!duplicate && source.Actor != null)
             {
                 source.Actor.CharacterGrid.VisibleImmediate = true;
                 source.Actor.CharacterGrid.VisibleConditions = true;
@@ -162,7 +164,7 @@ internal sealed partial class DanceSession
             var offset = DanceFormation.WorldOffset(slot, roster.Count, song.Parts.Length);
             dancer.Rig.MeasureStage(stageFootprint, offset);
             Vector3 position = stagePosition + stageRotation * new Vector3(offset.X, offset.Y, offset.Z);
-            if (!duplicate) source.Actor.Transform.SetPositionAndRotation(position, stageRotation);
+            if (!duplicate && source.Actor != null) source.Actor.Transform.SetPositionAndRotation(position, stageRotation);
             dancer.Human.Transform.SetPositionAndRotation(position, stageRotation);
             dancer.Apply(0);
             physics.Capture(dancer.Human);

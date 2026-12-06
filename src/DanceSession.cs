@@ -11,7 +11,7 @@ namespace ALMMD;
 
 internal sealed partial class DanceSession : IDisposable
 {
-    private enum Phase { Idle, ChoosingSong, Selecting, Responding, Preparing, Dancing, Restoring }
+    private enum Phase { Idle, ChoosingSong, LoadingCharacters, Selecting, Responding, Preparing, Dancing, Restoring }
     private Phase phase;
     private Task<(LoadedSong Song, Exception Error)> loading;
     private LoadedSong song;
@@ -47,6 +47,7 @@ internal sealed partial class DanceSession : IDisposable
     public bool UsesFreeController(ILLGAMES.Unity.CameraControllerEX instance) => Dancing && camera.UsesFreeController(instance);
     public bool OwnsRig => phase == Phase.Preparing || phase == Phase.Dancing;
     public Human Human => human;
+    internal RuntimeAnimatorController StandingController => heroine?.Animation?.Animator?.runtimeAnimatorController;
     public DanceRoster.Choice Center => roster.At(0);
 
     private void LoadSong(SongCatalog.Song selection)
@@ -66,7 +67,13 @@ internal sealed partial class DanceSession : IDisposable
     {
         if (phase == Phase.Restoring)
         {
-            menu.DrawRestore(crowd.PendingCount);
+            menu.DrawCharacterStatus("AL MMD: Restoring characters", $"Please wait... {crowd.PendingCount} remaining");
+            return;
+        }
+        if (phase == Phase.LoadingCharacters)
+        {
+            menu.DrawCharacterStatus("AL MMD: Loading characters",
+                $"{roster.LoadedGuests} / {roster.GuestCount}    {DanceSettings.Label(DanceSettings.ToggleKey)}: cancel");
             return;
         }
         if (phase == Phase.Preparing)
@@ -99,15 +106,22 @@ internal sealed partial class DanceSession : IDisposable
             {
                 if (Dancing) Stop("stop key pressed");
                 else if (phase == Phase.Preparing) Stop("preprocessing cancelled by key");
+                else if (phase == Phase.LoadingCharacters) Stop("character loading cancelled by key");
                 else if (phase == Phase.ChoosingSong) Stop("song selection cancelled by key");
                 else if (Selecting) picker.Back();
-                else if (Busy) { cancelled = true; Plugin.Logger.LogInfo("Cancelling after native response completes"); }
+                else if (Busy) CancelResponse();
                 else RequestDance();
                 return;
             }
+            if (phase == Phase.LoadingCharacters)
+            {
+                if (!ConversationOpen) { Stop("conversation ended during character loading"); return; }
+                if (!roster.AdvanceGuestLoads()) return;
+                BeginPointSelection();
+            }
             if (phase == Phase.ChoosingSong)
             {
-                if (human == null || !human.Transform || !command || !command._isOpen || command.Target?.Pointer != heroine?.Pointer)
+                if (!ConversationOpen)
                 { Stop("song selection cancelled"); return; }
                 if (!Application.isFocused) return;
                 var selection = menu.TakeSelection();
@@ -115,7 +129,7 @@ internal sealed partial class DanceSession : IDisposable
             }
             if (Selecting)
             {
-                if (cancelled || human == null || !human.Transform || !command || !command._isOpen || command.Target?.Pointer != heroine?.Pointer)
+                if (cancelled || !ConversationOpen)
                 { Stop("point selection cancelled"); return; }
                 picker.Tick();
                 if (!picker.Completed) return;
@@ -127,24 +141,26 @@ internal sealed partial class DanceSession : IDisposable
             }
             if (phase == Phase.Responding)
             {
+                // The native voice event owns the command UI until it completes.
+                if (!cancelled && (human == null || human.Disposed || !human.Transform || !command)) CancelResponse();
                 if (responsePending)
                 {
                     if (response.Status == UniTaskStatus.Pending) return;
                     responsePending = false;
                     response.GetAwaiter().GetResult();
                 }
-                if (cancelled) { Stop("cancelled before music"); return; }
+                if (cancelled || !ConversationOpen) { Stop("cancelled before music"); return; }
                 if (song != null) StartDance();
             }
             if (phase == Phase.Preparing)
             {
-                if (human == null || !human.Transform || !command || !command._isOpen || command.Target?.Pointer != heroine?.Pointer)
+                if (!ConversationOpen)
                 { Stop("target left during preprocessing"); return; }
                 if (AdvancePerformers() && AdvanceCameraPreparation()) PlayPreparedDance();
             }
             if (Dancing)
             {
-                if (human == null || !human.Transform || !command || !command._isOpen || command.Target?.Pointer != heroine?.Pointer) { Stop("conversation ended"); return; }
+                if (!ConversationOpen) { Stop("conversation ended"); return; }
                 if (!audio.Playing && Time.realtimeSinceStartup - began > 0.2f)
                 { Stop("music complete"); return; }
                 if (Time.realtimeSinceStartup >= reportTime) Report();
@@ -161,7 +177,7 @@ internal sealed partial class DanceSession : IDisposable
         if (result.Error != null)
         {
             Plugin.LogError("Loading " + songName, result.Error);
-            if (phase == Phase.Responding) cancelled = true;
+            if (phase == Phase.Responding) CancelResponse();
             else Stop("song loading failed");
             return;
         }
@@ -213,6 +229,17 @@ internal sealed partial class DanceSession : IDisposable
         LoadSong(selection);
         menu.Dispose();
         Plugin.Songs.Clear();
+        roster.PlanGuestLoads();
+        if (roster.GuestCount != 0)
+        {
+            phase = Phase.LoadingCharacters;
+            return;
+        }
+        BeginPointSelection();
+    }
+
+    private void BeginPointSelection()
+    {
         songChoiceInput.Restore();
         phase = Phase.Selecting;
         var map = Manager.MapManager._instance;
@@ -235,9 +262,21 @@ internal sealed partial class DanceSession : IDisposable
         Plugin.Logger.LogInfo($"Native destination response started; actor={human.Name}; asset={asset}");
     }
 
+    private bool ConversationOpen => human != null && !human.Disposed && human.Transform &&
+        command && command._isOpen && command.Target?.Pointer == heroine?.Pointer;
+
+    private void CancelResponse()
+    {
+        cancelled = true;
+        // The native response uses only the conversation target. It can finish
+        // normally after the placement models have already been released.
+        roster.ReleaseGuests();
+        Plugin.Logger.LogInfo("Cancelling after native response completes");
+    }
+
     private void StartDance()
     {
-        if (human == null || !human.Transform || !command || !command._isOpen || command.Target?.Pointer != heroine?.Pointer) { Stop("target left"); return; }
+        if (!ConversationOpen) { Stop("target left"); return; }
         phase = Phase.Preparing;
         stageFootprint = new StageFootprint();
         BeginPerformers();
@@ -408,18 +447,25 @@ internal sealed partial class DanceSession : IDisposable
         if (!Busy || phase == Phase.Restoring) return;
         phase = Phase.Restoring;
         stopReason = reason;
-        menu.Dispose();
-        Plugin.Songs.Clear();
-        loading = null;
-        song = null;
-        preparedCamera = null;
-        try { picker?.Dispose(); } catch (Exception ex) { Plugin.LogError("Restore point selection", ex); }
-        picker = null;
-        try { audio.Dispose(); } catch (Exception ex) { Plugin.LogError("Restore audio", ex); }
-        RestorePerformerRigs();
-        stage.Restore();
-        physics.Restore();
-        ReleasePerformers();
+        try
+        {
+            menu.Dispose();
+            Plugin.Songs.Clear();
+            loading = null;
+            song = null;
+            preparedCamera = null;
+            try { picker?.Dispose(); } catch (Exception ex) { Plugin.LogError("Restore point selection", ex); }
+            picker = null;
+            try { audio.Dispose(); } catch (Exception ex) { Plugin.LogError("Restore audio", ex); }
+            RestorePerformerRigs();
+            stage.Restore();
+            physics.Restore();
+        }
+        finally
+        {
+            ReleasePerformers();
+            roster.ReleaseGuests();
+        }
         camera.Restore();
         lighting.Restore();
         try { danceStage?.Dispose(); } catch (Exception ex) { Plugin.LogError("Restore dance stage", ex); }

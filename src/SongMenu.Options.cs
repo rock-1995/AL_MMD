@@ -63,9 +63,14 @@ internal sealed partial class SongMenu
         for (int slot = firstSlot; slot < lastSlot; slot++)
         {
             var rect = new Rect((slot % 3) * cell, (slot / 3) * 36f, cell - 8, 30);
-            string label = $"{slot}  {roster.At(slot).Name}";
+            var choice = roster.At(slot);
+            string label = $"{slot}  {choice.Name}";
             if (roster.Count == 1) GUI.Label(rect, label + "（会話相手）", hint);
-            else if (GUI.Button(rect, label + (slot == 0 ? "（センター）  ▾" : "  ▾"), option)) choosingSlot = slot;
+            else if (GUI.Button(rect, label + (slot == 0 ? "（センター）  ▾" : "  ▾"), choice.OffMap ? offMapOption : option))
+            {
+                choosingSlot = slot;
+                actorScroll = Vector2.zero;
+            }
         }
         GUI.EndScrollView();
     }
@@ -78,11 +83,17 @@ internal sealed partial class SongMenu
         GUI.Box(new Rect(x, y, width, height), "");
         GUI.Label(new Rect(x + 16, y + 8, width - 100, 30), $"{(choosingSlot == 0 ? "センター" : $"出演者 {choosingSlot}")} を選択（重複可）", hint);
         if (GUI.Button(new Rect(x + width - 76, y + 8, 60, 30), "閉じる", option)) choosingSlot = -1;
-        actorScroll = GUI.BeginScrollView(new Rect(x + 12, y + 44, width - 24, height - 54), actorScroll,
+        float viewportHeight = height - 54;
+        actorScroll = GUI.BeginScrollView(new Rect(x + 12, y + 44, width - 24, viewportHeight), actorScroll,
             new Rect(0, 0, width - 48, roster.Choices.Count * 38));
-        for (int i = 0; i < roster.Choices.Count; i++)
-            if (GUI.Button(new Rect(0, i * 38, width - 52, 32), roster.Choices[i].Name, option))
+        int first = Math.Max(0, (int)(actorScroll.y / 38));
+        int last = Math.Min(roster.Choices.Count, first + (int)(viewportHeight / 38) + 2);
+        for (int i = first; i < last; i++)
+        {
+            var choice = roster.Choices[i];
+            if (GUI.Button(new Rect(0, i * 38, width - 52, 32), choice.Name, choice.OffMap ? offMapOption : option))
             { roster.Select(choosingSlot, i); choosingSlot = -1; }
+        }
         GUI.EndScrollView();
     }
 }
