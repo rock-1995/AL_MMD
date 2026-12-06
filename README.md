@@ -10,8 +10,9 @@ fields and scroll views.
 
 ![Three performers in an AL MMD dance scene](docs/images/mmd-preview.png)
 
-Extract the release ZIP into the game folder. Put each song in its own folder under
-`BepInEx/plugins/AL_MMD/Songs` with `motion.vmd` and an audio file named `music.wav`,
+Extract the release ZIP into the game folder. Give each song a numbered folder
+such as `BepInEx/plugins/AL_MMD/Songs/01_MySong/`. The plugin reads the folder
+directly. Put `motion.vmd` inside it with an audio file named `music.wav`,
 `music.flac`, `music.mp3`, `music.ogg` (Vorbis), `music.m4a`, or `music.aac`. If a
 folder contains several, the plugin uses the first format in that list. FLAC, MP3,
 M4A and AAC are decoded by Windows Media Foundation. The included Xiph libraries
@@ -132,7 +133,11 @@ Only the central plaza fountain is hidden; the small wall fountain keeps its
 water and effects.
 
 Enter the performer count in the song menu, or use the minus/plus buttons (minimum
-1, no fixed six-person limit). Scroll the performer list to select each slot.
+1, no fixed six-person limit). New slots cycle through the characters already
+loaded on the current map. For a group dance, click a slot to choose anyone from
+the current save. Local characters appear first. Red names are on other maps.
+After you choose a song, the plugin loads the selected guests before opening
+location selection. Guests are unloaded when the dance ends or you cancel.
 
 During location selection, the outfit menu lists performers by name and wraps
 them into rows. Select a name to change that character. **Change outfits for all**
@@ -148,8 +153,19 @@ folder. During playback, the free camera uses the game's HScene controls. Drag
 with the left button to orbit, drag with the middle button to pan, or scroll to
 zoom. Press **R** to return to the starting view in front of the center performer.
 
-The [example layouts](examples/Songs) use empty placeholder files for single and
-multiple performers. Replace the placeholders with your own files before copying
-a song folder into the plugin's library.
+### Try the example songs
+
+The [example library](examples/Songs) includes a four-second motion, camera and
+audio demo. In the release ZIP it is under `BepInEx/plugins/AL_MMD/examples/Songs/`.
+Copy the contents of that example library into your `AL_MMD/Songs/` folder, or
+set the plugin's `Library` → `Directory` setting to the example library itself.
+Open the song menu with **D**. Set the performer count to **2** to see both duet parts.
+
+| Song entry | What to look for |
+|---|---|
+| `01_SinglePerformer/` | The folder supplies `motion.vmd`, `camera.vmd` and `music.wav` directly. |
+| `02_TwoPerformers/` | The camera and audio sit at the top level. Each dancer has a separate `motion.vmd` under `dancers/01/` or `dancers/02/`. |
+| `03_External Song.txt` | One TXT entry points to the solo demo's files. Replace the paths to use files from your own collection. |
+| `04_PathFolder/` | The plugin reads the local `camera.vmd`. Its `path.txt` selects motion and music from the other examples. |
 
 Build with `dotnet build src/AL_MMD.csproj -c Release -p:GameDir=<game directory>`.
