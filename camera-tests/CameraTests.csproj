@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <NuGetAudit>false</NuGetAudit>
+    <SourceRoot Condition="'$(SourceRoot)' == ''">../src</SourceRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(SourceRoot)/MotionData.cs" Link="MotionData.cs" />
+    <Compile Include="$(SourceRoot)/PreparedDanceCamera.cs" Link="PreparedDanceCamera.cs" />
+  </ItemGroup>
+</Project>
