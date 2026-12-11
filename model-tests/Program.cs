@@ -76,11 +76,12 @@ string corrupt=Path.Combine(fixtures,"truncated.pmx");File.WriteAllBytes(corrupt
 string invalid=Path.Combine(fixtures,"zero-neck.pmx");WritePmx(invalid,0);Bad(invalid,"zero-height reference cannot define a scale");
 
 string song=Path.Combine(fixtures,"song");Directory.CreateDirectory(song);WriteVmd(Path.Combine(song,"motion_60FPS.vmd"));WriteVmd(Path.Combine(song,"motion_2.vmd"));
-var parts=LoadedSong.ReadParts(song);Check(parts.Length==2&&parts.All(p=>p.SourceTorsoHeight==null),"no-model song retains legacy conversion per performer");
+var fallbackModel=MmdModelReference.Read(MmdModelReference.FallbackModelPath);
+var parts=LoadedSong.ReadParts(song);Check(parts.Length==2&&parts.All(p=>p.SourceTorsoHeight==fallbackModel.TorsoHeight),"no-model song uses configured fallback per performer");
 WritePmx(Path.Combine(song,"motion.pmx"),16);WritePmd(Path.Combine(song,"motion.pmd"),13);WritePmx(Path.Combine(song,"motion_2.pmx"),17);
 parts=LoadedSong.ReadParts(song);Check(parts[0].SourceTorsoHeight==16&&parts[1].SourceTorsoHeight==17,"FPS suffix ignored for model matching; PMX precedence; numbered performers bind separately");
-File.Delete(Path.Combine(song,"motion_2.pmx"));parts=LoadedSong.ReadParts(song);Check(parts[1].SourceTorsoHeight==null,"an unmatched performer never borrows another performer's model");
-File.WriteAllText(Path.Combine(song,"motion.pmx"),"bad model");parts=LoadedSong.ReadParts(song);Check(parts[0].SourceTorsoHeight==null&&Plugin.Logger.Warnings.Count>0,"invalid matching model warns and preserves legacy playback");
+File.Delete(Path.Combine(song,"motion_2.pmx"));parts=LoadedSong.ReadParts(song);Check(parts[1].SourceTorsoHeight==fallbackModel.TorsoHeight,"an unmatched performer uses fallback, not another performer's model");
+File.WriteAllText(Path.Combine(song,"motion.pmx"),"bad model");parts=LoadedSong.ReadParts(song);Check(parts[0].SourceTorsoHeight==fallbackModel.TorsoHeight&&Plugin.Logger.Warnings.Count>0,"invalid matching model warns and uses configured fallback");
 File.Delete(Path.Combine(song,"motion.pmx"));parts=LoadedSong.ReadParts(song);Check(parts[0].SourceTorsoHeight==13,"PMD is used when matching PMX is absent");
 WritePmd(Path.Combine(song,"motion.pmd"),12);parts=LoadedSong.ReadParts(song);Check(parts[0].SourceTorsoHeight==12,"reloading a song sees a replaced model; no stale size cache");
 string multi=Path.Combine(fixtures,"multiple");
