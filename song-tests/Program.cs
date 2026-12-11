@@ -100,6 +100,11 @@ Check(loaded.Parts.Length == 1 && loaded.Audio.Samples.Length == 1, "standalone 
 Near(loaded.Parts[0].Motion.DurationSeconds, 1, "explicit FPS changes playback duration");
 Near(loaded.Camera.Camera.Sample(0).FieldOfView, 45.25, "FOVMOD tag changes camera decoding for an untagged filename");
 Near(loaded.Camera.Camera.Sample(0).Distance, 0, "FOVMOD uses authored XYZ without orbit distance");
+string signedFovPath = Path.Combine(assets, "镜头_FOVMOD_60FPS.vmd");
+Vmd(signedFovPath, distance: -16.5f);
+var signedFovPose = VmdMotion.Load(signedFovPath).Camera.Sample(0);
+Near(signedFovPose.FieldOfView, 16.5, "FOVMOD decodes angles written with a negative sign");
+Near(signedFovPose.Distance, 0, "negative FOVMOD angle is not an orbit distance");
 Near(loaded.Parts[0].SourceTorsoHeight.Value, 17.5, "external PMD binds to the matching motion role");
 Check(ReferenceEquals(loaded.Parts[0].Motion, loaded.Parts[0].Face) && ReferenceEquals(loaded.Parts[0].Motion, loaded.Parts[0].Lips), "missing face/lips preserve motion fallback");
 Check(!File.Exists(Path.Combine(fixtures, "motion.vmd")), "standalone TXT does not materialize or rename assets");
@@ -133,6 +138,8 @@ Check(loaded.Parts[0].SourceTorsoHeight == 17.5f && loaded.Parts[1].SourceTorsoH
 string legacy = Folder("06_Old Song");
 Vmd(Path.Combine(legacy, "motion.vmd"), 120); Vmd(Path.Combine(legacy, "motion_60FPS.vmd"), 180);
 Vmd(Path.Combine(legacy, "camera.vmd")); Vmd(Path.Combine(legacy, "camera_FOVMOD_60FPS.vmd"), distance: 50);
+var standardPose = VmdMotion.Load(Path.Combine(legacy, "camera.vmd")).Camera.Sample(0);
+Check(standardPose.Distance == -40 && standardPose.FieldOfView == 30, "standard camera keeps its signed orbit distance and integer field of view");
 Wav(Path.Combine(legacy, "music.wav")); Pmd(Path.Combine(legacy, "motion.pmd"), 16);
 loaded = LoadedSong.Read(legacy);
 Near(loaded.Parts[0].Motion.DurationSeconds, 3, "old folder still prefers the FPS-tagged motion");
@@ -199,7 +206,7 @@ Near(SongFiles.Read(bad).Models["model"].Read().TorsoHeight.Value, 16.5,
 string before = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(assets, "动作.vmd"))));
 File.AppendAllText(named, "model = missing-model.pmx\n");
 loaded = LoadedSong.Read(named);
-Check(loaded.Parts[0].SourceTorsoHeight == null && Plugin.Logger.Warnings.Count > 0, "unreadable manifest model preserves existing warned legacy-scale fallback");
+Check(loaded.Parts[0].SourceTorsoHeight == MmdModelReference.Read(MmdModelReference.FallbackModelPath).TorsoHeight && Plugin.Logger.Warnings.Count > 0, "unreadable manifest model uses configured fallback with a warning");
 Check(before == Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(assets, "动作.vmd")))), "TXT loading leaves source assets unchanged");
 
 var real = new List<object>();
