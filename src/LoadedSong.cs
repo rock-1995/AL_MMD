@@ -8,6 +8,7 @@ internal sealed class LoadedSong
         public VmdMotion Motion, Face, Lips;
         public PreparedGaze Gaze;
         public float? SourceTorsoHeight;
+        public MmdSkeletonReference SourceSkeleton;
     }
     public Part[] Parts;
     public VmdMotion Camera;
@@ -35,13 +36,14 @@ internal sealed class LoadedSong
     private static Part[] ReadParts(SongFiles files)
     {
         var parts = new List<Part>();
+        var fallback = new Lazy<MmdModelReference>(() => MmdModelReference.FromPath(MmdModelReference.FallbackModelPath));
         // Explicit person folders avoid confusing alternate model adaptations
         // (such as TDA/YYB/full/light) with distinct dancers.
         string dancers = Path.Combine(files.Directory, "dancers");
         if (!files.IsTextFile && !files.HasExplicitMotions && Directory.Exists(dancers))
         {
             foreach (string part in Directory.EnumerateDirectories(dancers).OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
-                AddPart(parts, "motion", SongFiles.Read(part));
+                AddPart(parts, "motion", SongFiles.Read(part), fallback);
         }
         else
         {
@@ -52,7 +54,7 @@ internal sealed class LoadedSong
                 .ThenBy(PartNumber)
                 .ThenBy(name => name, StringComparer.OrdinalIgnoreCase);
             foreach (string name in names)
-                AddPart(parts, name, files);
+                AddPart(parts, name, files, fallback);
         }
         if (parts.Count == 0) throw new InvalidDataException("The song contains no character-motion VMD files: " + files.Source);
         return parts.ToArray();
@@ -64,7 +66,7 @@ internal sealed class LoadedSong
         while (first > 0 && char.IsDigit(name[first - 1])) first--;
         return int.TryParse(name.Substring(first), out int n) ? n : -1;
     }
-    private static void AddPart(List<Part> parts, string name, SongFiles files)
+    private static void AddPart(List<Part> parts, string name, SongFiles files, Lazy<MmdModelReference> fallback)
     {
         var motion = (files.Vmd.GetValueOrDefault(name) ?? new SongFiles.VmdFile(Path.Combine(files.Directory, name + ".vmd"))).Load();
         string suffix = name.StartsWith("motion", StringComparison.OrdinalIgnoreCase) ? name.Substring(6) : name.Substring(5);
@@ -78,11 +80,24 @@ internal sealed class LoadedSong
         var model = modelSource?.Read() ?? (files.IsTextFile ? MmdModelReference.FromPath(null) :
             MmdModelReference.ForMotion(files.Directory, name));
         if (model.Error != null)
-            Plugin.Logger.LogWarning($"MMD model reference {model.Path}: {model.Error} Using legacy head / 18 conversion.");
+            Plugin.Logger.LogWarning($"MMD model reference {model.Path}: {model.Error} Trying the configured fallback model.");
         else if (model.TorsoHeight.HasValue)
             Plugin.Logger.LogInfo(FormattableString.Invariant($"MMD model reference: motion={name}; model={model.Path ?? "explicit height"}; name={model.ModelName}; format={model.Format}; neckRestY={model.TorsoHeight.Value:R}"));
+        // A selected model owns the whole reference. Never mix its limbs with
+        // the fallback model; only entries without a usable model file use it.
+        bool selectedModel = model.Path != null && model.Error == null;
+        var alternative = selectedModel ? null : fallback.Value;
+        var skeleton = selectedModel ? model.Skeleton : alternative?.Skeleton;
+        if (selectedModel && model.Skeleton?.Complete != true)
+            Plugin.Logger.LogWarning($"MMD selected model {model.Path} lacks a standard shoulder/arm chain; missing parts retain the native generic reference.");
+        if (alternative != null)
+        {
+            if (alternative.Error != null)
+                Plugin.Logger.LogWarning($"MMD fallback model {alternative.Path}: {alternative.Error} Unavailable skeleton parts retain the generic reference.");
+            else Plugin.Logger.LogInfo($"MMD fallback skeleton: motion={name}; model={alternative.Path}; name={alternative.ModelName}");
+        }
         parts.Add(new Part { Name = (files.IsTextFile ? Path.GetFileNameWithoutExtension(files.Source) : Path.GetFileName(files.Directory)) + "/" + name,
             Motion = motion, Face = face, Lips = Companion("lips"), Gaze = new PreparedGaze(motion, face),
-            SourceTorsoHeight = model.TorsoHeight });
+            SourceTorsoHeight = model.TorsoHeight ?? alternative?.TorsoHeight, SourceSkeleton = skeleton });
     }
 }

@@ -97,7 +97,8 @@ public sealed partial class DanceRig
     private Quaternion SampleWorld(int index)
     {
         Node n = nodes[index];
-        return (n.RotationSource >= 0 ? nodes[n.RotationSource].Rotation : n.Rotation) * n.RestRotation;
+        return (n.RotationSource >= 0 ? nodes[n.RotationSource].Rotation :
+            n.Shoulder != null ? n.PositionRotation : n.Rotation) * n.RestRotation;
     }
 
     // Limit main-thread work to 4 ms/update so cancellation and the progress UI

@@ -18,7 +18,7 @@ namespace ALMMD;
 public sealed class Plugin : BasePlugin
 {
     public const string Id = "local.al.mmd";
-    internal const string Version = "0.4.25";
+    internal const string Version = "0.4.26";
     internal static ManualLogSource Logger;
     internal static DanceSession Session;
     internal static SongCatalog Songs;
@@ -31,6 +31,8 @@ public sealed class Plugin : BasePlugin
     {
         Logger = Log;
         DanceSettings.Bind(Config);
+        MmdModelReference.FallbackModelPath = Config.Bind("Retargeting", "FallbackModel", MmdModelReference.DefaultModelPath,
+            "PMX/PMD skeleton used when no usable model file is provided. Explicit numeric model heights still control motion/camera scale.").Value;
         Songs = new SongCatalog(Config, Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location));
         Volume = Config.Bind("Girls", "MusicVolume", 0.8f, new ConfigDescription("Dance music volume.", new AcceptableValueRange<float>(0, 1)));
         Session = new DanceSession();

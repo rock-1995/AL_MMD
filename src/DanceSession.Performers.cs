@@ -157,7 +157,7 @@ internal sealed partial class DanceSession
             if (duplicate) PlacementClothes.CopyStates(source.Human, dancer.Human);
             int motionIndex = DanceFormation.MotionIndex(slot, song.Parts.Length);
             var part = song.Parts[motionIndex];
-            dancer.Rig = new DanceRig(dancer.Human, part.Motion, part.Face, part.Lips, part.SourceTorsoHeight);
+            dancer.Rig = new DanceRig(dancer.Human, part.Motion, part.Face, part.Lips, part.SourceTorsoHeight, part.SourceSkeleton);
             dancer.Rig.SetGaze(part.Gaze);
             if (slot == 0) rig = dancer.Rig;
             dancer.Rig.Prepare();

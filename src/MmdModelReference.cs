@@ -1,4 +1,5 @@
 using System.Text;
+using System.Numerics;
 
 namespace ALMMD;
 
@@ -7,10 +8,13 @@ namespace ALMMD;
 internal sealed class MmdModelReference
 {
     public const float LegacyHeadHeight = 18f;
+    public const string DefaultModelPath = @"E:\mmd\CHARA MODEL\Project SEKAI 初音ミク\21_0001.pmx";
+    public static string FallbackModelPath { get; set; } = DefaultModelPath;
     public string Path { get; private init; }
     public string ModelName { get; private init; }
     public string Format { get; private init; }
     public float? TorsoHeight { get; private init; }
+    public MmdSkeletonReference Skeleton { get; private init; }
     public string Error { get; private init; }
 
     public static MmdModelReference ForMotion(string directory, string motionName)
@@ -52,7 +56,8 @@ internal sealed class MmdModelReference
         // PMX/PMD bone positions are absolute model-space rest coordinates.
         // Do not subtract the center or the all-parent bone: camera coordinates
         // share the model origin, not those animation pivots.
-        return new() { Path = path, ModelName = model.Name, Format = model.Format, TorsoHeight = height };
+        return new() { Path = path, ModelName = model.Name, Format = model.Format, TorsoHeight = height,
+            Skeleton = new MmdSkeletonReference(parser.Bones.ToArray()) };
     }
 
     private sealed class Reader
@@ -61,6 +66,7 @@ internal sealed class MmdModelReference
         private Stream Stream => reader.BaseStream;
         private long Remaining => Stream.Length - Stream.Position;
         private Encoding encoding;
+        public readonly List<ModelBone> Bones = new();
         public Reader(BinaryReader reader) { this.reader = reader; }
         public byte[] Bytes(int count)
         {
@@ -85,8 +91,8 @@ internal sealed class MmdModelReference
         private static bool IsNeck(string name) => name == "首" || name.Equals("neck", StringComparison.OrdinalIgnoreCase);
         private static int IndexSize(byte size) => size is 1 or 2 or 4 ? size :
             throw new InvalidDataException("Unsupported PMX index width.");
-        private float ReadBoneHeight()
-        { reader.ReadSingle(); float y = reader.ReadSingle(); reader.ReadSingle(); return y; }
+        private Vector3 ReadPosition() => new(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+        private int ReadIndex(int size) => size switch { 1 => reader.ReadSByte(), 2 => reader.ReadInt16(), _ => reader.ReadInt32() };
 
         public (string, string, float?) Pmx()
         {
@@ -135,12 +141,14 @@ internal sealed class MmdModelReference
             float? japanese = null, english = null;
             for (int i = 0; i < bones; i++)
             {
-                string boneName = Text(), englishName = Text(); float y = ReadBoneHeight();
+                string boneName = Text(), englishName = Text(); Vector3 position = ReadPosition(); float y = position.Y;
                 if (boneName == "首") japanese = y;
                 else if (IsNeck(boneName) || IsNeck(englishName)) english = y;
-                Skip(boneIndex + 4); ushort flags = reader.ReadUInt16();
+                int parent = ReadIndex(boneIndex); Skip(4); ushort flags = reader.ReadUInt16();
+                var bone = new ModelBone { Name = boneName, Position = position, Parent = parent, Flags = flags };
                 Skip((flags & 1) != 0 ? boneIndex : 12);
-                if ((flags & 0x300) != 0) Skip(boneIndex + 4); // append rotation/translation
+                if ((flags & 0x300) != 0) { bone.AppendParent = ReadIndex(boneIndex); bone.AppendRatio = reader.ReadSingle(); }
+                Bones.Add(bone);
                 if ((flags & 0x400) != 0) Skip(12); // fixed axis
                 if ((flags & 0x800) != 0) Skip(24); // local coordinate axes
                 if ((flags & 0x2000) != 0) Skip(4); // external parent key
@@ -173,7 +181,9 @@ internal sealed class MmdModelReference
             int bones = reader.ReadUInt16(); float? japanese = null, english = null;
             for (int i = 0; i < bones; i++)
             {
-                string boneName = FixedText(20); Skip(7); float y = ReadBoneHeight();
+                string boneName = FixedText(20); int parent = reader.ReadUInt16(); Skip(5);
+                Vector3 position = ReadPosition(); float y = position.Y;
+                Bones.Add(new ModelBone { Name = boneName, Position = position, Parent = parent == 65535 ? -1 : parent });
                 if (boneName == "首") japanese = y;
                 else if (IsNeck(boneName)) english = y;
             }

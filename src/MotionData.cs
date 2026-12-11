@@ -78,14 +78,11 @@ internal readonly struct CameraKey
     public readonly uint Frame;
     public readonly CameraPose Pose;
     public readonly Bezier X, Y, Z, R, D, F;
-    public CameraKey(uint frame, CameraPose pose, byte[] p, bool fovMod)
+    public CameraKey(uint frame, CameraPose pose, byte[] p)
     {
-        Frame = frame;
-        // Float FOV cameras store the lens angle and its curve in the distance channel.
-        // Their XYZ track already holds the camera position.
-        Pose = fovMod ? new CameraPose(pose.Position, pose.RotationRadians, 0f, pose.Distance, pose.Perspective) : pose;
+        Frame = frame; Pose = pose;
         X = Curve(p, 0); Y = Curve(p, 4); Z = Curve(p, 8);
-        R = Curve(p, 12); D = Curve(p, 16); F = fovMod ? D : Curve(p, 20);
+        R = Curve(p, 12); D = Curve(p, 16); F = Curve(p, 20);
     }
     private static Bezier Curve(byte[] p, int i) => new(p[i], p[i + 2], p[i + 1], p[i + 3]);
 }
@@ -265,12 +262,14 @@ public sealed class CameraTrack
 {
     private readonly CameraKey[] keys;
     private readonly uint[] frames;
+    private readonly bool fovMod;
     public int Count => keys.Length;
     public uint LastFrame => frames.Length == 0 ? 0 : frames[^1];
     internal double SourceFramesPerFrame { get; }
-    internal CameraTrack(IEnumerable<CameraKey> source, double sourceFramesPerFrame)
+    internal CameraTrack(IEnumerable<CameraKey> source, double sourceFramesPerFrame, bool fovMod)
     {
         SourceFramesPerFrame = sourceFramesPerFrame;
+        this.fovMod = fovMod;
         keys = source.GroupBy(k => k.Frame).Select(g => g.Last()).OrderBy(k => k.Frame).ToArray();
         frames = keys.Select(k => k.Frame).ToArray();
     }
@@ -285,6 +284,18 @@ public sealed class CameraTrack
     internal CameraPose SampleSourceFrame(float frame)
     {
         if (keys.Length == 0) return new(Vector3.Zero, Vector3.Zero, -45, 30, true);
+        var pose = InterpolateSourceFrame(frame);
+        // Float FOV 2 clears the distance float's sign bit AFTER interpolation,
+        // writes that value to the vertical lens angle, and zeroes orbit distance.
+        // The sign is storage only: XYZ and rotation need no compensating turn.
+        // Taking absolute values at the keys would change sign-crossing curves.
+        return fovMod
+            ? new(pose.Position, pose.RotationRadians, 0f, MathF.Abs(pose.Distance), pose.Perspective)
+            : pose;
+    }
+
+    private CameraPose InterpolateSourceFrame(float frame)
+    {
         int i = FrameSearch.Lower(frames, frame);
         if (i < 0) return keys[0].Pose;
         if (i >= keys.Length - 1) return keys[^1].Pose;
@@ -401,7 +412,7 @@ public sealed class VmdMotion
         {
             uint frame = r.ReadUInt32(); float distance = r.ReadSingle(); Vector3 position = Vector(r), rotation = Vector(r);
             byte[] curve = ReadBytes(r, 24); uint fov = r.ReadUInt32(); bool perspective = r.ReadByte() == 0;
-            cameras.Add(new CameraKey(frame, new CameraPose(position, rotation, distance, fov, perspective), curve, fovMod ?? fileName.FovMod));
+            cameras.Add(new CameraKey(frame, new CameraPose(position, rotation, distance, fov, perspective), curve));
         }
         n = OptionalCount(r, 28); Skip(r, n * 28L); // Light track is intentionally not used by this player.
         n = OptionalCount(r, 9); Skip(r, n * 9L); // Self shadow track.
@@ -417,7 +428,7 @@ public sealed class VmdMotion
             bones.ToDictionary(p => p.Key, p => new BoneTrack(p.Key, p.Value, ratio), StringComparer.Ordinal),
             morphs.ToDictionary(p => p.Key, p => new MorphTrack(p.Key, p.Value, ratio), StringComparer.Ordinal),
             ik.ToDictionary(p => p.Key, p => new SwitchTrack(p.Value, ratio), StringComparer.Ordinal),
-            new SwitchTrack(visible, ratio), new CameraTrack(cameras, ratio)) { ContentHash = contentHash };
+            new SwitchTrack(visible, ratio), new CameraTrack(cameras, ratio, fovMod ?? fileName.FovMod)) { ContentHash = contentHash };
     }
     private static void Add<T>(Dictionary<string, List<T>> dict, string name, T value)
     { if (!dict.TryGetValue(name, out var list)) dict.Add(name, list = new List<T>()); list.Add(value); }

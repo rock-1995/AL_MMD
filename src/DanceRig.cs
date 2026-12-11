@@ -28,6 +28,7 @@ public sealed partial class DanceRig
     public float CameraScale { get; private set; } = 0.08f;
     public float CameraHeightOffset { get; private set; }
     private readonly float? sourceTorsoHeight;
+    private readonly MmdSkeletonReference sourceSkeleton;
     public int BoundBoneCount { get; private set; }
     public int RestPoseBoneCount { get; private set; }
     public Transform Root => root;
@@ -39,10 +40,12 @@ public sealed partial class DanceRig
         public string Name = "";
         public int Parent = -1, RotationSource = -1;
         public Transform Target;
-        public bool WritePosition;
         public BoneTrack Track, RotationOverride;
         public Vector3 RestPosition, Offset, Position;
         public Quaternion RestRotation, Rotation;
+        public Quaternion? MotionBasis;
+        public Quaternion PositionRotation;
+        public ShoulderBinding Shoulder;
     }
     private sealed class Leg
     {
@@ -71,7 +74,11 @@ public sealed partial class DanceRig
     }
 
     public DanceRig(Human human, VmdMotion motion, VmdMotion facial = null, VmdMotion lips = null, float? sourceTorsoHeight = null)
-    { this.human = human; this.motion = motion; this.facial = facial; this.lips = lips; this.sourceTorsoHeight = sourceTorsoHeight; }
+        : this(human, motion, facial, lips, sourceTorsoHeight, null) { }
+
+    public DanceRig(Human human, VmdMotion motion, VmdMotion facial, VmdMotion lips, float? sourceTorsoHeight,
+        MmdSkeletonReference sourceSkeleton)
+    { this.human = human; this.motion = motion; this.facial = facial; this.lips = lips; this.sourceTorsoHeight = sourceTorsoHeight; this.sourceSkeleton = sourceSkeleton; }
 
     public void Prepare()
     {
@@ -267,9 +274,9 @@ public sealed partial class DanceRig
             if (!n.Target) continue;
             n.Target.rotation = stageRotation * SampleWorld(i);
             // AL already has separate waist01/spine01 branches below hips.
-            // Move their common root, plus the two upper-arm roots following
-            // the measured virtual shoulder pivots.
-            if (i == pelvisNode || n.WritePosition)
+            // Move their common root. Shoulder retargeting keeps each native
+            // clavicle/upper-arm chain connected without an arm-root override.
+            if (i == pelvisNode)
                 n.Target.position = stagePosition + stageRotation * n.Position;
         }
         foreach (var transfer in axialTransfers) transfer.Apply(frame);
@@ -289,18 +296,29 @@ public sealed partial class DanceRig
             if (n.Track != null)
             {
                 BonePose sample = n.Track.Sample(frame);
-                p += ConvertPosition(sample.Position) * UnitScale;
+                // Shoulder and upper-arm translations are already included in
+                // the clavicle fit. Their native joint origins remain connected.
+                if (n.Shoulder == null && (n.Parent < 0 || nodes[n.Parent].Shoulder == null))
+                    p += ConvertPosition(sample.Position) * UnitScale;
                 q = ConvertRotation(sample.Rotation);
             }
             if (n.RotationOverride != null)
                 q = ConvertRotation(n.RotationOverride.Sample(frame).Rotation);
+            if (n.MotionBasis.HasValue)
+            {
+                // Change the full quaternion's frame without changing its angle.
+                // Conjugation by a unit quaternion rotates xyz and preserves w.
+                Vector3 axis = n.MotionBasis.Value * new Vector3(q.x, q.y, q.z);
+                q = new Quaternion(axis.x, axis.y, axis.z, q.w);
+            }
             if (n.Parent >= 0)
             {
                 Node parent = nodes[n.Parent];
-                n.Position = parent.Position + parent.Rotation * p;
+                n.Position = parent.Position + (parent.Shoulder != null ? parent.PositionRotation : parent.Rotation) * p;
                 n.Rotation = parent.Rotation * q;
             }
             else { n.Position = p; n.Rotation = q; }
+            if (n.Shoulder != null) SampleShoulder(n, frame, q);
         }
         if (PreprocessingComplete)
         {
