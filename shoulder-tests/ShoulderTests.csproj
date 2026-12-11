@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings><NuGetAudit>false</NuGetAudit></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../src/MmdModelReference.cs" Link="MmdModelReference.cs" />
+    <Compile Include="../src/MmdSkeletonReference.cs" Link="MmdSkeletonReference.cs" />
+    <Compile Include="../src/ShoulderPivotGeometry.cs" Link="ShoulderPivotGeometry.cs" />
+    <Compile Include="../src/MotionData.cs" Link="MotionData.cs" />
+    <Compile Include="../src/LoadedSong.cs" Link="LoadedSong.cs" />
+    <Compile Include="../src/SongFiles.cs" Link="SongFiles.cs" />
+    <Compile Include="../model-tests/Stubs.cs" Link="Stubs.cs" />
+  </ItemGroup>
+</Project>
