@@ -10,24 +10,7 @@ var log=new List<string>();
 void Check(bool ok,string text) { log.Add((ok?"PASS ":"FAIL ")+text);Console.WriteLine(log[^1]);if(!ok)throw new Exception(text); }
 void Near(double value,double expected,double tolerance,string text)=>Check(double.IsFinite(value)&&Math.Abs(value-expected)<=tolerance,$"{text}: actual={value:G9}, expected={expected:G9}");
 var none=CancellationToken.None;
-foreach(float body in new[]{.7f,1f,1.3f})
-foreach(float sign in new[]{-1f,1f})
-{
-    var arm=new Vector3(sign*.952f,13.528362f,-.380479f)*body;
-    var other=new Vector3(-sign*.952f,13.528362f,-.380479f)*body;
-    var pivot=ShoulderPivotGeometry.Pivot(arm,other);
-    Near(Vector3.Distance(pivot+Vector3.Transform(arm-pivot,Quaternion.Identity),arm),0,1e-6,"shoulder reference width preserved");
-    foreach(float angle in new[]{10f,15f,20f})
-    {
-        var rotation=Quaternion.CreateFromAxisAngle(Vector3.UnitZ,-sign*angle*MathF.PI/180);
-        var targetPoint=pivot+Vector3.Transform(arm-pivot,rotation);
-        Near(targetPoint.Y-arm.Y,-.952*body*(1-.77)*Math.Sin(angle*Math.PI/180),2e-6,"shoulder pivot vertical displacement "+angle);
-        var trunk=Quaternion.CreateFromYawPitchRoll(.7f,-.3f,.2f);var translation=new Vector3(3,5,7);
-        var inWorld=translation+Vector3.Transform(targetPoint,trunk);
-        var worldPivot=translation+Vector3.Transform(pivot,trunk);
-        Near(Vector3.Distance(inWorld,worldPivot+Vector3.Transform(arm-pivot,trunk*rotation)),0,inWorld.Length()*4*1.1920929e-7,"torso/stage rotation composed once");
-    }
-}
+// Shoulder geometry and selected-model binding are covered by shoulder-tests.
 var ls=new ScaleLeastSquares(3);
 ls.Add(new double[]{1,1,0},4);ls.Add(new double[]{0,0,1},3);ls.Add(new double[]{2,2,1},11);
 var solution=ls.Solve();
