@@ -59,8 +59,8 @@ The number is the source model's `首` (neck-root) rest Y coordinate measured fr
 its model origin, in the same units as its VMD translations. It is not full body
 height or a value in centimetres. Use a finite positive number and a decimal point.
 This works in named song TXT files and `path.txt`, including per-dancer folders.
-The number supplies the same reference height as PMX/PMD and skips reading a
-model file. A numeric `model` entry also takes precedence over a local
+The number supplies the same reference height as PMX/PMD; arm geometry then comes
+from the configured fallback model. A numeric `model` entry takes precedence over a local
 `motion.pmx`/`motion.pmd`. Each numbered performer can use its own number or path.
 
 VMD tags use `60FPS` (or another positive rate, including decimals) and `FOVMOD`.
@@ -70,7 +70,7 @@ apply separately to each motion, face, lips, or camera file. Reopening the song
 menu discovers new TXT entries, and selecting a song rereads its paths and tags.
 
 Motion translations and camera lengths use the same conversion. Without a source
-model, the established AL head-height / 18 conversion is used. Optionally put a
+model, the configured fallback model supplies the reference. Optionally put a
 matching `motion.pmx` or `motion.pmd` beside `motion.vmd`. The plugin then compares
 the source model's `首` (neck-root) rest height with AL's `cf_j_neck` rest height,
 using the top of the torso on both skeletons. Head and shoulder shapes are not
@@ -81,16 +81,16 @@ Models match the motion role name: `motion_2.pmx` for `motion_2.vmd`, or
 `dancers/<part>/motion.pmx` for that performer's motion. FPS filename tags do not
 change the model name (`motion_60FPS.vmd` still uses `motion.pmx`). PMX takes
 precedence over PMD if both are present. Only bone coordinates are read; textures
-are unnecessary. A missing or unreadable reference model retains the old
-conversion, with a warning for unreadable models. Logs identify the reference
+are unnecessary. Each specified model supplies its own skeleton. When no usable
+model file is provided, `Retargeting -> FallbackModel` in `local.al.mmd.cfg` is used;
+its default is `E:\mmd\CHARA MODEL\Project SEKAI 初音ミク\21_0001.pmx`.
+Unreadable models generate a warning. Logs identify the selected or fallback reference
 file, reference height, and final scale. VMD leg-length inference is no longer
 used during playback.
 
-Shoulder animation uses virtual pivots at 77% of the distance from the midpoint
-between the upper-arm roots to each root. The current character's rest shoulder
-width and the existing 35-degree arm reference are preserved. Full authored
-shoulder rotations are retained, and the original bone positions are restored
-when playback ends or preparation is cancelled.
+Shoulder and arm retargeting uses the selected model's skeleton and keeps AL's
+clavicle and arm connected without fixed angle limits. Finger motion retains the
+0.4.25.3 correction. Original poses are restored when playback ends or is cancelled.
 
 VMD files default to 30 FPS. Put the source rate before the extension, for example
 `motion_60FPS.vmd`, `motion_2_60FPS.vmd` or `camera_60FPS.vmd`. Each file,
@@ -98,6 +98,9 @@ including a separate face or lips track, uses its own rate.
 
 For Float FOV cameras, keep the `FOVMOD` tag in the filename, for example
 `camera_FOVMOD.vmd` or `camera_FOVMOD_60FPS.vmd`.
+The signed distance channel is interpolated first, then its magnitude is used as
+the vertical FOV in degrees, matching Float FOV 2. XYZ gives the camera position;
+orbit distance is zero. Negative values do not invert the camera or its image.
 
 While choosing a dance location, select **Wood** or **Stone** and **Square** or
 **Round** in the stage panel. Clicking a surface displays the stage immediately;
